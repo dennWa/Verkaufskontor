@@ -125,3 +125,32 @@ test("the eBay route reads the full description from the matching listing iframe
   assert.equal(data.shortDescription, false);
   assert.equal(data.price, 1499);
 });
+
+test("an eBay link with tracking parameters reports blocked access", async (t) => {
+  const listing =
+    "https://www.ebay.de/itm/800690819029?itmmeta=abc&hash=itemxyz";
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("Forbidden", { status: 403 }),
+  );
+  let data;
+  const response = {
+    setHeader() {},
+    end(body) {
+      data = JSON.parse(body);
+    },
+  };
+  await listingImport(
+    {
+      method: "GET",
+      url:
+        "/api/anzeigen-import?" +
+        new URLSearchParams({ plattform: "eBay", url: listing }),
+    },
+    response,
+  );
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(response.statusCode, 502);
+  assert.match(data.error, /eBay blockiert/);
+});

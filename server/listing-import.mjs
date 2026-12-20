@@ -36,6 +36,7 @@ const platforms = {
 
 const noPage =
   "Die Anzeige ist gerade nicht öffentlich abrufbar. Du kannst die Daten weiterhin von Hand eintragen.";
+const blocked = "Automatischer Anzeigenabruf blockiert";
 const imageTypes = ["image/jpeg", "image/png", "image/webp"];
 const maxPhotos = 20;
 
@@ -332,9 +333,17 @@ async function publicResponse(url, allowed, signal, accept) {
     if (response.ok) return response;
     const next = response.headers.get("location");
     await response.body?.cancel();
+    if (response.status === 403 || response.status === 429)
+      throw Error(blocked);
     if (response.status < 300 || response.status >= 400 || !next)
       throw Error(noPage);
     url = https(next, url);
+    if (
+      url &&
+      platforms.eBay.hosts.includes(url.hostname) &&
+      url.pathname.startsWith("/splashui/challenge")
+    )
+      throw Error(blocked);
   }
   throw Error(noPage);
 }
@@ -461,9 +470,13 @@ export async function listingImport(req, res) {
     )
       throw Error(noPage);
     return json(200, data);
-  } catch {
+  } catch (error) {
     return json(502, {
-      error: image ? "Das Foto konnte nicht geladen werden." : noPage,
+      error: image
+        ? "Das Foto konnte nicht geladen werden."
+        : error?.message === blocked
+          ? `${platform} blockiert gerade den automatischen Abruf. Der Anzeigenlink kann trotzdem gespeichert werden.`
+          : noPage,
     });
   }
 }
