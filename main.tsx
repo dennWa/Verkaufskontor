@@ -512,6 +512,7 @@ function App() {
       </main>
       {edit && (
         <Editor
+          key={edit.id}
           item={edit}
           close={close}
           commit={async (a) => {

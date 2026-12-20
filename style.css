@@ -373,6 +373,48 @@ section h3,
 .check {
   margin: 8px 0;
 }
+.platform-listing,
+.listing-import {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.platform-listing {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+}
+.listing-import {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--card);
+  font-size: 14px;
+}
+.import-choice .check {
+  justify-content: flex-start;
+  margin: 0 0 4px;
+}
+.import-value {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.listing-attributes {
+  margin: 0;
+  font-size: 14px;
+}
+.listing-attributes > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px;
+  margin-top: 4px;
+}
+.listing-attributes dt {
+  font-weight: 600;
+}
+.listing-attributes dd {
+  margin: 0;
+}
 footer .primary {
   margin-left: auto;
 }

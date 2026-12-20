@@ -21,11 +21,13 @@ const attachment = z.object({
   name: string,
   type: z.enum(["image/jpeg", "image/webp", "image/png", "application/pdf"]),
   receipt: z.boolean(),
+  source: string.optional(),
 });
 const listing = z.object({
   active: z.boolean(),
   price: money,
   url: z.union([z.literal(""), z.url({ protocol: /^https$/ })]),
+  attributes: z.array(z.object({ label: string, value: string })).optional(),
 });
 export const schema = z
   .object({

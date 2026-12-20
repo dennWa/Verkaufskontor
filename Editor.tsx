@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { Camera, Paperclip, X, Trash2, Package, Download } from "lucide-react";
+import { ListingImport, type ImportedListing } from "./ListingImport";
 import {
   fetchBlob,
   download,
@@ -18,6 +19,22 @@ import {
 export const euro = (n: number) =>
   (n / 100).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
 export const datum = (s: string) => s.split("-").reverse().join(".");
+const editorSectionsKey = "verkaufskontor.editorSections";
+type Sections = Partial<Record<"listings" | "history", boolean>>;
+
+function readSections(): Sections {
+  try {
+    const stored = JSON.parse(localStorage.getItem(editorSectionsKey) ?? "{}");
+    return {
+      listings:
+        typeof stored?.listings === "boolean" ? stored.listings : undefined,
+      history:
+        typeof stored?.history === "boolean" ? stored.history : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
 export function Photo({ file, local }: { file?: Attachment; local?: Blob }) {
   const [src, S] = useState("");
   useEffect(() => {
@@ -45,10 +62,20 @@ function Price({
   value: number;
   change: (v: number) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (
+      input.current &&
+      Math.round(Number(input.current.value) * 100) !== value
+    ) {
+      input.current.value = value ? String(value / 100) : "";
+    }
+  }, [value]);
   return (
     <label>
       {label} (€)
       <input
+        ref={input}
         type="number"
         step=".01"
         min="0"
@@ -73,6 +100,21 @@ export function Editor({
     [busy, B] = useState(false),
     [error, E] = useState(""),
     [pending, P] = useState<Record<string, File>>({});
+  const [sections, setSections] = useState(readSections);
+  const [importing, setImporting] = useState(false);
+  const locked = busy || importing;
+  const openListings =
+    sections.listings ?? (a.state === "Inseriert" || sold(a));
+  const openHistory = sections.history ?? false;
+  function remember(section: keyof Sections, open: boolean) {
+    const next = { ...sections, [section]: open };
+    setSections(next);
+    try {
+      localStorage.setItem(editorSectionsKey, JSON.stringify(next));
+    } catch {
+      // The current editor still remembers the choice.
+    }
+  }
   const patch = (v: Partial<Item>) => A((prev) => ({ ...prev, ...v }));
   const field = (
     k: keyof Item,
@@ -124,11 +166,14 @@ export function Editor({
       B(false);
     }
   }
-  function attach(files: FileList | null, receipt: boolean) {
-    if (!files) return;
-    const added: Attachment[] = [],
-      next = { ...pending };
-    for (const file of files) {
+  function attach(
+    files: { file: File; source?: string }[],
+    receipt: boolean,
+    fields: Partial<Item> = {},
+  ) {
+    const added: Attachment[] = [];
+    const queued: Record<string, File> = {};
+    for (const { file, source } of files) {
       if (
         ![
           "image/jpeg",
@@ -144,17 +189,59 @@ export function Editor({
         return;
       }
       const id = crypto.randomUUID();
-      next[id] = file;
+      queued[id] = file;
       added.push({
         id,
         name: file.name,
         type: file.type as Attachment["type"],
         receipt,
+        source,
       });
     }
     E("");
-    P(next);
-    patch({ files: [...a.files, ...added] });
+    if (added.length) P((previous) => ({ ...previous, ...queued }));
+    A((previous) => ({
+      ...previous,
+      ...fields,
+      files: [...previous.files, ...added],
+    }));
+  }
+  function applyListing(
+    platform: keyof Item["listings"],
+    imported: ImportedListing,
+  ) {
+    const {
+      name,
+      description,
+      category,
+      price,
+      platformPrice,
+      attributes,
+      photos,
+    } = imported;
+    if (
+      [name, description, category, price, platformPrice, attributes].every(
+        (value) => value === undefined,
+      ) &&
+      !photos.length
+    )
+      return;
+    const listing = a.listings[platform];
+    attach(photos, false, {
+      name: name ?? a.name,
+      description: description ?? a.description,
+      category: category ?? a.category,
+      price: price ?? a.price,
+      listings: {
+        ...a.listings,
+        [platform]: {
+          ...listing,
+          url: listing.url.trim(),
+          price: platformPrice ?? listing.price,
+          attributes: attributes ?? listing.attributes,
+        },
+      },
+    });
   }
   return (
     <div className="shade">
@@ -163,7 +250,7 @@ export function Editor({
         aria-label="Artikel bearbeiten"
         onSubmit={(e) => {
           e.preventDefault();
-          submit();
+          if (!locked) submit();
         }}
       >
         <header>
@@ -173,7 +260,7 @@ export function Editor({
           </div>
           <button
             type="button"
-            disabled={busy}
+            disabled={locked}
             aria-label="Schließen"
             onClick={() => {
               if (a === item || confirm("Änderungen verwerfen?")) close();
@@ -182,7 +269,7 @@ export function Editor({
             <X />
           </button>
         </header>
-        <fieldset disabled={busy}>
+        <fieldset disabled={locked}>
           <div className="fields">
             {field("name", "Artikelname", "text", true)}
             <label>
@@ -229,7 +316,12 @@ export function Editor({
                     (r ? ",application/pdf" : "")
                   }
                   onChange={(e) => {
-                    attach(e.target.files, r);
+                    const files = Array.from(e.target.files ?? []);
+                    if (files.length)
+                      attach(
+                        files.map((file) => ({ file })),
+                        r,
+                      );
                     e.target.value = "";
                   }}
                 />
@@ -315,53 +407,19 @@ export function Editor({
               <h3>Ergebnis {euro(profit(a))}</h3>
             </section>
           )}
-          <details open={a.state === "Inseriert" || sold(a)}>
-            <summary>Anzeigen & Plattformpreise</summary>
-            {platforms.map((p) => {
-              const l = a.listings[p];
-              const edit = (v: Partial<typeof l>) =>
-                patch({ listings: { ...a.listings, [p]: { ...l, ...v } } });
-              return (
-                <section key={p}>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={l.active}
-                      onChange={(e) => edit({ active: e.target.checked })}
-                    />
-                    {p} aktiv
-                  </label>
-                  <div className="fields">
-                    <Price
-                      label="Angebot"
-                      value={l.price}
-                      change={(price) => edit({ price })}
-                    />
-                    <label>
-                      Anzeigenlink
-                      <input
-                        type="url"
-                        placeholder="https://"
-                        value={l.url}
-                        onChange={(e) => edit({ url: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  {/^https:\/\//i.test(l.url) && (
-                    <a target="_blank" rel="noreferrer" href={l.url}>
-                      Anzeige öffnen ↗
-                    </a>
-                  )}
-                </section>
-              );
-            })}
-          </details>
           <div className="fields">
             {field("reminder", "Wiedervorlage", "date")}
             {field("note", "Erinnerungstext")}
           </div>
-          <details>
-            <summary>Preisverlauf & QR-Code</summary>
+          <details open={openHistory}>
+            <summary
+              onClick={(event) => {
+                event.preventDefault();
+                remember("history", !openHistory);
+              }}
+            >
+              Preisverlauf & QR-Code
+            </summary>
             {a.history.map((v, i) => (
               <p key={i}>
                 {datum(v.date)} · {euro(v.price)}
@@ -374,6 +432,83 @@ export function Editor({
             />
             <p>Artikel auf diesem Server öffnen</p>
           </details>
+          <details open={openListings}>
+            <summary
+              onClick={(event) => {
+                event.preventDefault();
+                remember("listings", !openListings);
+              }}
+            >
+              Anzeigen & Plattformpreise
+            </summary>
+            {platforms.map((platform) => {
+              const listing = a.listings[platform];
+              const edit = (value: Partial<typeof listing>) =>
+                patch({
+                  listings: {
+                    ...a.listings,
+                    [platform]: { ...listing, ...value },
+                  },
+                });
+              return (
+                <section
+                  key={platform}
+                  className="platform-listing"
+                  aria-label={platform}
+                >
+                  <label>
+                    {platform}-Anzeigenlink
+                    <input
+                      type="url"
+                      placeholder="https://"
+                      value={listing.url}
+                      onChange={(event) => edit({ url: event.target.value })}
+                    />
+                  </label>
+                  <ListingImport
+                    key={listing.url.trim()}
+                    platform={platform}
+                    url={listing.url.trim()}
+                    item={a}
+                    apply={(imported) => applyListing(platform, imported)}
+                    setImporting={setImporting}
+                  />
+                  <div className="fields">
+                    <Price
+                      label="Angebot"
+                      value={listing.price}
+                      change={(price) => edit({ price })}
+                    />
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={listing.active}
+                        onChange={(event) =>
+                          edit({ active: event.target.checked })
+                        }
+                      />
+                      {platform} aktiv
+                    </label>
+                  </div>
+                  {/^https:\/\//i.test(listing.url) && (
+                    <a target="_blank" rel="noreferrer" href={listing.url}>
+                      Anzeige öffnen ↗
+                    </a>
+                  )}
+                  {!!listing.attributes?.length && (
+                    <dl className="listing-attributes">
+                      {listing.attributes.map(({ label, value }) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                </section>
+              );
+            })}
+          </details>
         </fieldset>
         <footer>
           {error && <p role="alert">{error}</p>}
@@ -381,7 +516,7 @@ export function Editor({
             {item.name && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={locked}
                 onClick={async () => {
                   B(true);
                   try {
@@ -397,7 +532,7 @@ export function Editor({
                 {item.deleted ? "Zurückholen" : "Papierkorb"}
               </button>
             )}
-            <button disabled={busy} className="primary">
+            <button disabled={locked} className="primary">
               {busy ? "Speichert …" : "Speichern"}
             </button>
           </div>
