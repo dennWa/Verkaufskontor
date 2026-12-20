@@ -522,13 +522,32 @@ function App() {
                         {page === 5 && <small>{tasks(a)}</small>}
                         {sold(a) && page <= 1 && <small>{a.channel}</small>}
                       </span>
-                      <em>
-                        {page === 3
-                          ? a.delivery
-                          : page === 4
-                            ? a.channel
-                            : a.state}
-                      </em>
+                      <span className="product-status">
+                        <em>
+                          {page === 3
+                            ? a.delivery
+                            : page === 4
+                              ? a.channel
+                              : a.state}
+                        </em>
+                        {(page <= 2 || page === 5) &&
+                          platforms.some((p) => a.listings[p].active) && (
+                            <span className="platform-badges">
+                              {platforms
+                                .filter((p) => a.listings[p].active)
+                                .map((p) => (
+                                  <abbr
+                                    key={p}
+                                    className="platform-badge"
+                                    data-platform={p}
+                                    title={`${p} aktiv`}
+                                  >
+                                    {p[0].toUpperCase()}
+                                  </abbr>
+                                ))}
+                            </span>
+                          )}
+                      </span>
                       <b>
                         {euro(
                           page === 4 ? profit(a) : sold(a) ? a.sale : a.price,

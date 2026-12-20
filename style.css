@@ -301,6 +301,39 @@ em {
   font-style: normal;
   font-size: 12px;
 }
+.product > .product-status {
+  display: grid;
+  justify-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  gap: 5px;
+}
+.product .platform-badges {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+.platform-badge {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  color: #155336;
+  background: #d8f1d0;
+}
+.platform-badge[data-platform="Vinted"] {
+  color: #075b60;
+  background: #d3efef;
+}
+.platform-badge[data-platform="eBay"] {
+  color: #224e9b;
+  background: #dce8ff;
+}
 .empty {
   text-align: center;
   padding: 35px 0;

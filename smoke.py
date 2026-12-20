@@ -156,6 +156,7 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     p.locator('form').wait_for(state='detached')
     product = p.locator('.product').filter(has_text='Importierte Kamera')
     product.locator('img').wait_for()
+    assert product.locator('.platform-badge').count() == 0
     product.click()
     assert listings.locator('..').evaluate('(details) => details.open')
     assert history.locator('..').evaluate('(details) => details.open')
@@ -198,17 +199,24 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     vinted.get_by_text('Vinted Kamera', exact=True).wait_for()
     vinted.get_by_role('button', name='Abbrechen', exact=True).click()
     p.get_by_label('Kleinanzeigen aktiv').check()
+    p.get_by_label('Vinted aktiv').check()
+    p.get_by_label('eBay aktiv').check()
     since = p.get_by_label('Aktiv seit / zuletzt verlängert')
     assert since.input_value() == ''
     assert p.get_by_role('button', name='Verlängert & speichern').is_disabled()
     click('Speichern')
     p.locator('form').wait_for(state='detached')
+    assert product.locator('.platform-badge').all_text_contents() == ['K', 'V', 'E']
+    fits()
     p.reload()
     product.click()
     assert since.input_value() == ''
+    p.get_by_label('Vinted aktiv').uncheck()
+    p.get_by_label('eBay aktiv').uncheck()
     since.fill((date.today() - timedelta(days=51)).isoformat())
     click('Speichern')
     p.locator('form').wait_for(state='detached')
+    assert product.locator('.platform-badge').all_text_contents() == ['K']
     assert 'renewal-due' not in product.get_attribute('class')
     p.reload()
     product.click()
