@@ -18,6 +18,8 @@ import { Photo } from "./Photo";
 import {
   fetchBlob,
   download,
+  downloadPhoto,
+  downloadArticlePhotos,
   upload,
   today,
   sold,
@@ -104,6 +106,7 @@ export function Editor({
     [pending, P] = useState<Record<string, File>>({});
   const [sections, setSections] = useState(readSections);
   const [importing, setImporting] = useState(false);
+  const [downloadingPhotos, setDownloadingPhotos] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const saleSection = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -498,6 +501,27 @@ export function Editor({
                   />
                 </label>
               ))}
+              {a.files.some((f) => !f.receipt) && (
+                <button
+                  type="button"
+                  title="Alle Fotos als PNG herunterladen"
+                  aria-label="Alle Fotos als PNG herunterladen"
+                  disabled={downloadingPhotos}
+                  onClick={async () => {
+                    setDownloadingPhotos(true);
+                    E("");
+                    try {
+                      await downloadArticlePhotos(a, pending);
+                    } catch {
+                      E("Fotodownload fehlgeschlagen.");
+                    } finally {
+                      setDownloadingPhotos(false);
+                    }
+                  }}
+                >
+                  <Download /> {downloadingPhotos ? "…" : "PNG"}
+                </button>
+              )}
             </div>
             {a.files.map((f) => (
               <div className="line" key={f.id}>
@@ -512,7 +536,9 @@ export function Editor({
                   aria-label="Herunterladen"
                   onClick={async () => {
                     try {
-                      download(pending[f.id] || (await fetchBlob(f)), f.name);
+                      if (f.receipt)
+                        download(pending[f.id] || (await fetchBlob(f)), f.name);
+                      else await downloadPhoto(f, pending[f.id]);
                     } catch {
                       E("Download fehlgeschlagen");
                     }

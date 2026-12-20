@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, X } from "lucide-react";
 import {
-  download,
-  fetchBlob,
+  downloadPhoto,
   listingDataSchema,
   today,
   type Attachment,
@@ -273,10 +272,7 @@ function ArchiveDialog({
                   type="button"
                   onClick={async () => {
                     try {
-                      download(
-                        pending[file.id] || (await fetchBlob(file)),
-                        file.name,
-                      );
+                      await downloadPhoto(file, pending[file.id]);
                     } catch {
                       setError(
                         "Das gesicherte Foto konnte nicht geladen werden.",

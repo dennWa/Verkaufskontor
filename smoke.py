@@ -2,6 +2,8 @@ from playwright.sync_api import sync_playwright
 from pathlib import Path
 from datetime import date, timedelta
 import json
+import base64
+import struct
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlparse
 from zipfile import ZipFile
@@ -35,8 +37,40 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     fill('Gebühren','2.50')
     p.get_by_label('Vinted aktiv').check()
     png=p.screenshot()
-    p.locator('input[type=file]').first.set_input_files(dict(name='test.png',mimeType='image/png',buffer=png))
+    jpeg=p.screenshot(type='jpeg')
+    webp=base64.b64decode(p.evaluate('''() => {
+        const c = document.createElement('canvas');
+        c.width = 40; c.height = 20;
+        c.getContext('2d').fillRect(0, 0, 40, 20);
+        return c.toDataURL('image/webp').split(',')[1];
+    }'''))
+    p.locator('input[type=file]').first.set_input_files([
+        dict(name='test.png',mimeType='image/png',buffer=png),
+        dict(name='test.jpg',mimeType='image/jpeg',buffer=jpeg),
+        dict(name='web.webp',mimeType='image/webp',buffer=webp),
+    ])
     p.locator('input[type=file]').last.set_input_files(dict(name='test.pdf',mimeType='application/pdf',buffer=b'%PDF-1.4'))
+    # Export pending photos in their original dimensions, with duplicate stems and different formats.
+    png_magic = b'\x89PNG\r\n\x1a\n'
+    def check_photo_zip():
+        with p.expect_download() as d:
+            click('Alle Fotos als PNG herunterladen')
+        assert d.value.suggested_filename == 'ART-0001-Fotos.zip'
+        with ZipFile(d.value.path()) as z:
+            assert z.namelist() == ['01-test.png', '02-test.png', '03-web.png']
+            for name in z.namelist():
+                assert z.read(name).startswith(png_magic)
+            assert z.read('01-test.png') == png
+            assert struct.unpack('>II', z.read('02-test.png')[16:24]) == (390, 844)
+            assert struct.unpack('>II', z.read('03-web.png')[16:24]) == (40, 20)
+    check_photo_zip()
+    with p.expect_download() as d:
+        p.locator('form .line').filter(has_text='test.jpg').get_by_role('button', name='Herunterladen').click()
+    assert d.value.suggested_filename == 'test.png'
+    assert Path(d.value.path()).read_bytes().startswith(png_magic)
+    with p.expect_download() as d:
+        p.locator('form .line').filter(has_text='test.pdf').get_by_role('button', name='Herunterladen').click()
+    assert d.value.suggested_filename == 'test.pdf'
     click('Speichern')
     p.locator('form').wait_for(state='detached')
     p.get_by_text('Vinted deaktivieren',exact=False).wait_for()
@@ -54,7 +88,7 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     path=Path(tmp)/'backup.zip'
     d.value.save_as(path)
     with ZipFile(path) as z:
-        assert len(z.namelist())==3
+        assert len(z.namelist())==5
     click('Artikel')
     p.locator('.product').click()
     p.locator('footer').get_by_text('Papierkorb').click()
@@ -65,6 +99,9 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     p.get_by_text('Bitte warten …').wait_for(state='hidden')
     click('Artikel')
     p.locator('.product img').wait_for()
+    p.locator('.product').click()
+    check_photo_zip()
+    click('Schließen')
     p.set_viewport_size(dict(width=1366,height=850))
     click('Übersicht')
     fits()
@@ -260,6 +297,10 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
         archive.get_by_role('button', name='Foto speichern').click()
     assert Path(d.value.path()).read_bytes() == png
     archive.get_by_role('button', name='Vorschau schließen').click()
+    with p.expect_download() as d:
+        click('Alle Fotos als PNG herunterladen')
+    assert d.value.suggested_filename == 'Kleinanzeigen-1.png'
+    assert Path(d.value.path()).read_bytes() == png
     for size in [dict(width=390, height=844), dict(width=1366, height=850)]:
         p.set_viewport_size(size)
         fits()

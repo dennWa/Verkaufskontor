@@ -186,6 +186,68 @@ export function download(b: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+function pngName(name: string) {
+  const stem = name.replace(/\.[^.]*$/, "").replace(/[\\/:*?"<>|]/g, "_");
+  return (stem || "Foto") + ".png";
+}
+async function photoPng(file: Attachment, local?: Blob): Promise<Blob> {
+  const blob = local ?? (await fetchBlob(file));
+  const signature = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+  const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (
+    signature.length === 8 &&
+    pngSignature.every((byte, i) => byte === signature[i])
+  )
+    return new Blob([blob], { type: "image/png" });
+
+  const url = URL.createObjectURL(blob);
+  const canvas = document.createElement("canvas");
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) throw Error("PNG-Konvertierung fehlgeschlagen");
+    context.drawImage(image, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) resolve(result);
+        else reject(Error("PNG-Konvertierung fehlgeschlagen"));
+      }, "image/png");
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+    canvas.width = canvas.height = 0;
+  }
+}
+export async function downloadPhoto(file: Attachment, local?: Blob) {
+  download(await photoPng(file, local), pngName(file.name));
+}
+export async function downloadArticlePhotos(
+  a: Item,
+  pending: Record<string, File>,
+) {
+  const photos = a.files.filter((file) => !file.receipt);
+  if (!photos.length) return;
+  if (photos.length === 1) {
+    await downloadPhoto(photos[0], pending[photos[0].id]);
+    return;
+  }
+  const images: Record<string, Uint8Array> = {};
+  for (const [index, file] of photos.entries()) {
+    const blob = await photoPng(file, pending[file.id]);
+    const name = String(index + 1).padStart(2, "0") + "-" + pngName(file.name);
+    images[name] = new Uint8Array(await blob.arrayBuffer());
+  }
+  download(
+    new Blob([new Uint8Array(zipSync(images, { level: 0 }))], {
+      type: "application/zip",
+    }),
+    nr(a) + "-Fotos.zip",
+  );
+}
 export function attachments(a: Item) {
   return [
     ...a.files,
