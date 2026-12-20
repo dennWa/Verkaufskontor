@@ -35,11 +35,13 @@ import {
   today,
   profit,
   sold,
+  kleinanzeigenDue,
   nr,
   platforms,
   states,
 } from "./data";
-import { Editor, Photo, datum, euro } from "./Editor";
+import { Editor, datum, euro } from "./Editor";
+import { Photo } from "./Photo";
 import "./style.css";
 
 const pages = [
@@ -65,6 +67,7 @@ const icons = [
 function tasks(a: Item) {
   const t: string[] = [];
   if (a.reminder && a.reminder <= today()) t.push(a.note || "Wiedervorlage");
+  if (kleinanzeigenDue(a)) t.push("Kleinanzeigen verlängern");
   if (sold(a)) {
     if (!a.paid) t.push("Zahlung prüfen");
     if (a.delivery === "Offen") t.push("Übergabe offen");
@@ -114,6 +117,7 @@ function App() {
     [filter, F] = useState(""),
     [edit, A] = useState<Item>(),
     [error, E] = useState(""),
+    [notice, N] = useState(""),
     [busy, B] = useState(false),
     [theme, T] = useState(localStorage.theme || "auto"),
     [month, M] = useState("");
@@ -195,6 +199,18 @@ function App() {
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
+  const groups =
+    page <= 1
+      ? [
+          { title: "Offene Artikel", items: visible.filter((a) => !sold(a)) },
+          {
+            title: "Verkaufte Artikel",
+            items: visible
+              .filter(sold)
+              .sort((a, b) => b.soldAt.localeCompare(a.soldAt)),
+          },
+        ]
+      : [{ title: "", items: visible }];
   function go(i: number) {
     G(i);
     Q("");
@@ -269,6 +285,11 @@ function App() {
           </div>
         </header>
         {error && <p role="alert">{error}</p>}
+        {notice && (
+          <p role="status" className="notice">
+            {notice}
+          </p>
+        )}
         {page === 4 && (
           <div className="actions">
             <label>
@@ -332,7 +353,11 @@ function App() {
                 {page === 0 ? (
                   due.length ? (
                     due.slice(0, 3).map((a) => (
-                      <button className="line" key={a.id} onClick={() => A(a)}>
+                      <button
+                        className={`line${kleinanzeigenDue(a) ? " renewal-due" : ""}`}
+                        key={a.id}
+                        onClick={() => A(a)}
+                      >
                         <span>
                           {a.name}
                           <small>{tasks(a)}</small>
@@ -466,32 +491,62 @@ function App() {
                 </select>
               )}
             </div>
-            {visible.map((a) => (
-              <button className="line product" key={a.id} onClick={() => A(a)}>
-                <Photo file={a.files.find((f) => !f.receipt)} />
-                <span>
-                  <b>{a.name}</b>
-                  <small>
-                    {nr(a)} · {a.location || a.category || "Ohne Lagerort"}
-                  </small>
-                  {page === 5 && <small>{tasks(a)}</small>}
-                </span>
-                <em>
-                  {page === 3 ? a.delivery : page === 4 ? a.channel : a.state}
-                </em>
-                <b>
-                  {euro(page === 4 ? profit(a) : sold(a) ? a.sale : a.price)}
-                  <small>
-                    {page === 4
-                      ? "Ergebnis"
-                      : sold(a)
-                        ? datum(a.soldAt)
-                        : "Wunschpreis"}
-                  </small>
-                </b>
-                <ChevronRight />
-              </button>
-            ))}
+            {!!visible.length &&
+              groups.map((group) => (
+                <div key={group.title} className="article-group">
+                  {group.title && (
+                    <h3 className="group-heading">
+                      {group.title} <small>{group.items.length}</small>
+                    </h3>
+                  )}
+                  {!group.items.length && (
+                    <p>Keine {group.title.toLowerCase()}.</p>
+                  )}
+                  {group.items.map((a) => (
+                    <button
+                      className={`line product${kleinanzeigenDue(a) ? " renewal-due" : ""}`}
+                      key={a.id}
+                      onClick={() => A(a)}
+                    >
+                      <Photo file={a.files.find((f) => !f.receipt)} />
+                      <span>
+                        <b>{a.name}</b>
+                        <small>
+                          {nr(a)} ·{" "}
+                          {a.location || a.category || "Ohne Lagerort"}
+                        </small>
+                        {page !== 5 && kleinanzeigenDue(a) && (
+                          <small className="renewal-label">
+                            <Bell /> Kleinanzeigen verlängern
+                          </small>
+                        )}
+                        {page === 5 && <small>{tasks(a)}</small>}
+                        {sold(a) && page <= 1 && <small>{a.channel}</small>}
+                      </span>
+                      <em>
+                        {page === 3
+                          ? a.delivery
+                          : page === 4
+                            ? a.channel
+                            : a.state}
+                      </em>
+                      <b>
+                        {euro(
+                          page === 4 ? profit(a) : sold(a) ? a.sale : a.price,
+                        )}
+                        <small>
+                          {page === 4
+                            ? "Ergebnis"
+                            : sold(a)
+                              ? datum(a.soldAt)
+                              : "Wunschpreis"}
+                        </small>
+                      </b>
+                      <ChevronRight />
+                    </button>
+                  ))}
+                </div>
+              ))}
             {!visible.length && (
               <div className="empty">
                 <Package />
@@ -515,10 +570,11 @@ function App() {
           key={edit.id}
           item={edit}
           close={close}
-          commit={async (a) => {
+          commit={async (a, notice) => {
             D(
               await save(book, [a, ...book.items.filter((i) => i.id !== a.id)]),
             );
+            N(notice || "");
             close();
           }}
         />

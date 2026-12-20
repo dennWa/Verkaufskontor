@@ -23,11 +23,29 @@ const attachment = z.object({
   receipt: z.boolean(),
   source: string.optional(),
 });
+const listingAttributes = z.array(z.object({ label: string, value: string }));
+const httpsUrl = z.url({ protocol: /^https$/ });
+export const listingDataSchema = z.object({
+  title: string,
+  description: string,
+  shortDescription: z.boolean(),
+  category: string,
+  price: money.optional(),
+  attributes: listingAttributes,
+  images: z.array(httpsUrl),
+});
+const listingPreview = listingDataSchema.extend({
+  url: httpsUrl,
+  capturedAt: z.iso.date(),
+  photos: z.array(attachment),
+});
 const listing = z.object({
   active: z.boolean(),
   price: money,
-  url: z.union([z.literal(""), z.url({ protocol: /^https$/ })]),
-  attributes: z.array(z.object({ label: string, value: string })).optional(),
+  url: z.union([z.literal(""), httpsUrl]),
+  attributes: listingAttributes.optional(),
+  preview: listingPreview.optional(),
+  activeSince: z.iso.date().optional(),
 });
 export const schema = z
   .object({
@@ -64,6 +82,7 @@ const snapshot = z.object({
 });
 export type Item = z.infer<typeof schema>;
 export type Attachment = z.infer<typeof attachment>;
+export type ListingPreview = z.infer<typeof listingPreview>;
 export type Book = z.infer<typeof snapshot>;
 export function today() {
   const d = new Date();
@@ -72,6 +91,17 @@ export function today() {
     .slice(0, 10);
 }
 export const sold = (a: Item) => a.state === "Verkauft";
+export function kleinanzeigenSince(a: Item) {
+  return a.listings.Kleinanzeigen.activeSince ?? a.history[0]?.date ?? today();
+}
+export function kleinanzeigenDue(a: Item) {
+  return (
+    !a.deleted &&
+    !sold(a) &&
+    a.listings.Kleinanzeigen.active &&
+    (Date.parse(today()) - Date.parse(kleinanzeigenSince(a))) / 86400000 >= 52
+  );
+}
 export const profit = (a: Item) =>
   a.sale + a.received - a.cost - a.fees - a.shipping - a.packing;
 export const nr = (a: Item) => "ART-" + String(a.no).padStart(4, "0");
@@ -159,13 +189,20 @@ export function download(b: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+export function attachments(a: Item) {
+  return [
+    ...a.files,
+    ...platforms.flatMap((p) => a.listings[p].preview?.photos ?? []),
+  ];
+}
 export async function backup(book: Book) {
   const data: Record<string, Uint8Array> = {
     "kontor.json": strToU8(JSON.stringify(book)),
   };
   for (const a of book.items)
-    for (const f of a.files)
-      data[f.id] = new Uint8Array(await (await fetchBlob(f)).arrayBuffer());
+    for (const f of attachments(a))
+      if (!data[f.id])
+        data[f.id] = new Uint8Array(await (await fetchBlob(f)).arrayBuffer());
   download(
     new Blob([new Uint8Array(zipSync(data, { level: 0 }))]),
     "Kontor-" + today() + ".zip",
@@ -179,12 +216,20 @@ export async function restore(file: File) {
     new Set(items.map((a) => a.no)).size !== items.length
   )
     throw Error("Doppelte Artikel");
+  const restoredIds = new Map<string, string>();
   for (const a of items)
-    for (const f of a.files) {
-      const bytes = data[f.id];
+    for (const f of attachments(a)) {
+      const previousId = f.id;
+      const existing = restoredIds.get(previousId);
+      if (existing) {
+        f.id = existing;
+        continue;
+      }
+      const bytes = data[previousId];
       if (!bytes) throw Error("Unvollständige Sicherung");
       f.id = crypto.randomUUID();
       await upload(f, new Blob([new Uint8Array(bytes)], { type: f.type }));
+      restoredIds.set(previousId, f.id);
     }
   return items;
 }

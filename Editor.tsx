@@ -1,7 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Camera, Paperclip, X, Trash2, Package, Download } from "lucide-react";
-import { ListingImport, type ImportedListing } from "./ListingImport";
+import {
+  Camera,
+  Paperclip,
+  X,
+  Trash2,
+  Download,
+  Check,
+  Bell,
+} from "lucide-react";
+import {
+  ListingImport,
+  captureListing,
+  type ImportedListing,
+} from "./ListingImport";
+import { Photo } from "./Photo";
 import {
   fetchBlob,
   download,
@@ -13,6 +26,10 @@ import {
   states,
   platforms,
   schema,
+  attachments,
+  kleinanzeigenSince,
+  kleinanzeigenDue,
+  type ListingPreview,
   type Item,
   type Attachment,
 } from "./data";
@@ -35,32 +52,16 @@ function readSections(): Sections {
     return {};
   }
 }
-export function Photo({ file, local }: { file?: Attachment; local?: Blob }) {
-  const [src, S] = useState("");
-  useEffect(() => {
-    let active = true,
-      url = "";
-    if (file)
-      (local ? Promise.resolve(local) : fetchBlob(file))
-        .then((b) => {
-          if (active) S((url = URL.createObjectURL(b)));
-        })
-        .catch(() => S(""));
-    return () => {
-      active = false;
-      URL.revokeObjectURL(url);
-    };
-  }, [file?.id, local]);
-  return file && src ? <img src={src} alt={file.name} /> : <Package />;
-}
 function Price({
   label,
   value,
   change,
+  required = false,
 }: {
   label: string;
   value: number;
   change: (v: number) => void;
+  required?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -80,6 +81,7 @@ function Price({
         step=".01"
         min="0"
         max="9999999.99"
+        required={required}
         placeholder="0,00"
         defaultValue={value ? value / 100 : ""}
         onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
@@ -94,7 +96,7 @@ export function Editor({
 }: {
   item: Item;
   close: () => void;
-  commit: (a: Item) => Promise<void>;
+  commit: (a: Item, notice?: string) => Promise<void>;
 }) {
   const [a, A] = useState(item),
     [busy, B] = useState(false),
@@ -102,6 +104,9 @@ export function Editor({
     [pending, P] = useState<Record<string, File>>({});
   const [sections, setSections] = useState(readSections);
   const [importing, setImporting] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const saleSection = useRef<HTMLElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const locked = busy || importing;
   const openListings =
     sections.listings ?? (a.state === "Inseriert" || sold(a));
@@ -132,45 +137,109 @@ export function Editor({
       />
     </label>
   );
-  const price = (k: keyof Item, label: string) => (
+  const price = (k: keyof Item, label: string, required = false) => (
     <Price
       label={label}
       value={Number(a[k])}
       change={(v) => patch({ [k]: v })}
+      required={required}
     />
   );
-  async function submit() {
+  async function submit(next = a) {
     B(true);
     E("");
     try {
       const history =
-        a.history.at(-1)?.price === a.price
-          ? a.history
-          : [...a.history, { date: today(), price: a.price }];
-      const parsed = schema.safeParse({ ...a, history });
+        next.history.at(-1)?.price === next.price
+          ? next.history
+          : [...next.history, { date: today(), price: next.price }];
+      const listings = { ...next.listings };
+      for (const platform of platforms) {
+        listings[platform] = {
+          ...listings[platform],
+          url: listings[platform].url.trim(),
+        };
+      }
+      if (listings.Kleinanzeigen.active && !listings.Kleinanzeigen.activeSince)
+        listings.Kleinanzeigen.activeSince = kleinanzeigenSince(next);
+      const parsed = schema.safeParse({ ...next, listings, history });
       if (!parsed.success)
         throw Error("Bitte Namen, Preise, Datum und HTTPS-Links prüfen.");
-      for (const f of a.files)
-        if (pending[f.id]) {
-          await upload(f, pending[f.id]);
-          P((prev) => {
-            const copy = { ...prev };
-            delete copy[f.id];
-            return copy;
-          });
-        }
-      await commit(parsed.data);
+      const article = parsed.data;
+      const queued = { ...pending };
+      const failed: string[] = [];
+      // Saving a link also captures its preview, even without choosing an import.
+      await Promise.all(
+        platforms.map(async (platform) => {
+          const listing = article.listings[platform];
+          if (!listing.url || listing.preview?.url === listing.url) return;
+          try {
+            const captured = await captureListing(
+              platform,
+              listing.url,
+              listing.preview,
+            );
+            listing.preview = captured.preview;
+            Object.assign(queued, captured.files);
+          } catch {
+            failed.push(platform);
+          }
+        }),
+      );
+      A(article);
+      P({ ...queued });
+      for (const f of attachments(article)) {
+        if (!queued[f.id]) continue;
+        await upload(f, queued[f.id]);
+        delete queued[f.id];
+        P((prev) => {
+          const copy = { ...prev };
+          delete copy[f.id];
+          return copy;
+        });
+      }
+      await commit(
+        article,
+        failed.length
+          ? `Artikel gespeichert. Die Anzeigenkopie für ${failed.join(", ")} konnte nicht geladen werden. Du kannst es im Artikel erneut versuchen.`
+          : undefined,
+      );
     } catch (e) {
       E((e as Error).message);
     } finally {
       B(false);
     }
   }
-  function attach(
-    files: { file: File; source?: string }[],
-    receipt: boolean,
-    fields: Partial<Item> = {},
+  function updateListing(
+    platform: keyof Item["listings"],
+    value: Partial<Item["listings"][typeof platform]>,
   ) {
+    A((previous) => {
+      const listing = previous.listings[platform];
+      const updated = { ...listing, ...value };
+      if (platform === "Kleinanzeigen") {
+        if (!updated.active) updated.activeSince = undefined;
+        else if (
+          !listing.active ||
+          (value.url !== undefined && value.url.trim() !== listing.url.trim())
+        )
+          updated.activeSince = today();
+      }
+      return {
+        ...previous,
+        listings: { ...previous.listings, [platform]: updated },
+      };
+    });
+  }
+  function archiveListing(
+    platform: keyof Item["listings"],
+    preview: ListingPreview,
+    files: Record<string, File>,
+  ) {
+    P((prev) => ({ ...prev, ...files }));
+    updateListing(platform, { preview });
+  }
+  function attach(files: { file: File; source?: string }[], receipt: boolean) {
     const added: Attachment[] = [];
     const queued: Record<string, File> = {};
     for (const { file, source } of files) {
@@ -202,7 +271,6 @@ export function Editor({
     if (added.length) P((previous) => ({ ...previous, ...queued }));
     A((previous) => ({
       ...previous,
-      ...fields,
       files: [...previous.files, ...added],
     }));
   }
@@ -219,35 +287,68 @@ export function Editor({
       attributes,
       photos,
     } = imported;
-    if (
-      [name, description, category, price, platformPrice, attributes].every(
-        (value) => value === undefined,
-      ) &&
-      !photos.length
-    )
-      return;
-    const listing = a.listings[platform];
-    attach(photos, false, {
-      name: name ?? a.name,
-      description: description ?? a.description,
-      category: category ?? a.category,
-      price: price ?? a.price,
+    A((previous) => {
+      const listing = previous.listings[platform];
+      return {
+        ...previous,
+        name: name ?? previous.name,
+        description: description ?? previous.description,
+        category: category ?? previous.category,
+        price: price ?? previous.price,
+        files: [
+          ...previous.files,
+          ...photos.filter(
+            (photo) =>
+              !previous.files.some(
+                (f) =>
+                  f.id === photo.id ||
+                  (photo.source && photo.source === f.source),
+              ),
+          ),
+        ],
+        listings: {
+          ...previous.listings,
+          [platform]: {
+            ...listing,
+            url: listing.url.trim(),
+            price: platformPrice ?? listing.price,
+            attributes: attributes ?? listing.attributes,
+          },
+        },
+      };
+    });
+  }
+  function markRenewed() {
+    if (!form.current?.reportValidity()) return;
+    void submit({
+      ...a,
       listings: {
         ...a.listings,
-        [platform]: {
-          ...listing,
-          url: listing.url.trim(),
-          price: platformPrice ?? listing.price,
-          attributes: attributes ?? listing.attributes,
-        },
+        Kleinanzeigen: { ...a.listings.Kleinanzeigen, activeSince: today() },
       },
+    });
+  }
+  function startSale() {
+    const active = platforms.filter((p) => a.listings[p].active);
+    patch({
+      state: "Verkauft",
+      soldAt: today(),
+      channel: active.length === 1 ? active[0] : a.channel,
+    });
+    requestAnimationFrame(() => {
+      if (scroll.current) scroll.current.scrollTop = 0;
+      saleSection.current
+        ?.querySelector("select")
+        ?.focus({ preventScroll: true });
     });
   }
   return (
     <div className="shade">
       <form
+        ref={form}
+        className="editor-form"
         role="dialog"
-        aria-label="Artikel bearbeiten"
+        aria-label={item.name ? "Artikel bearbeiten" : "Neuer Artikel"}
         onSubmit={(e) => {
           e.preventDefault();
           if (!locked) submit();
@@ -258,258 +359,320 @@ export function Editor({
             <small>{nr(a)}</small>
             <h2>{item.name || "Neuer Artikel"}</h2>
           </div>
-          <button
-            type="button"
-            disabled={locked}
-            aria-label="Schließen"
-            onClick={() => {
-              if (a === item || confirm("Änderungen verwerfen?")) close();
-            }}
-          >
-            <X />
-          </button>
-        </header>
-        <fieldset disabled={locked}>
-          <div className="fields">
-            {field("name", "Artikelname", "text", true)}
-            <label>
-              Status
-              <select
-                value={a.state}
-                onChange={(e) =>
-                  patch({
-                    state: e.target.value as Item["state"],
-                    soldAt:
-                      a.soldAt ||
-                      (e.target.value === "Verkauft" ? today() : ""),
-                  })
-                }
-              >
-                {states.map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
-            {field("category", "Kategorie")}
-            {field("location", "Lagerort")}
-            {price("cost", "Einkauf")}
-            {price("price", "Wunschpreis")}
-          </div>
-          <label>
-            Beschreibung
-            <textarea
-              value={a.description}
-              onChange={(e) => patch({ description: e.target.value })}
-            />
-          </label>
-          <div className="actions">
-            {[false, true].map((r) => (
-              <label className="button" key={String(r)}>
-                {r ? <Paperclip /> : <Camera />}
-                {r ? "Belege" : "Fotos"} hinzufügen
-                <input
-                  hidden
-                  multiple
-                  type="file"
-                  accept={
-                    "image/png,image/jpeg,image/webp" +
-                    (r ? ",application/pdf" : "")
-                  }
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    if (files.length)
-                      attach(
-                        files.map((file) => ({ file })),
-                        r,
-                      );
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-          {a.files.map((f) => (
-            <div className="line" key={f.id}>
-              {f.type !== "application/pdf" && (
-                <Photo file={f} local={pending[f.id]} />
-              )}
-              <span>
-                {f.receipt ? "Beleg" : "Foto"} · {f.name}
-              </span>
+          <div className="actions editor-header-actions">
+            {item.name && !item.deleted && !sold(a) && (
               <button
                 type="button"
-                aria-label="Herunterladen"
-                onClick={async () => {
-                  try {
-                    download(pending[f.id] || (await fetchBlob(f)), f.name);
-                  } catch {
-                    E("Download fehlgeschlagen");
+                className="primary"
+                disabled={locked}
+                onClick={startSale}
+              >
+                <Check /> Verkaufen
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={locked}
+              aria-label="Schließen"
+              onClick={() => {
+                if (a === item || confirm("Änderungen verwerfen?")) close();
+              }}
+            >
+              <X />
+            </button>
+          </div>
+        </header>
+        <div className="editor-scroll" ref={scroll}>
+          <fieldset disabled={locked}>
+            {kleinanzeigenDue(a) && (
+              <section className="renewal-banner">
+                <div>
+                  <h3>
+                    <Bell /> Kleinanzeigen verlängern
+                  </h3>
+                  <small>
+                    Aktiv seit {datum(kleinanzeigenSince(a))} · seit mindestens
+                    52 Tagen
+                  </small>
+                </div>
+                <button type="button" onClick={markRenewed}>
+                  Als verlängert markieren
+                </button>
+              </section>
+            )}
+            {sold(a) && (
+              <section ref={saleSection} className="sale-section">
+                <h3>Verkauf & Versand</h3>
+                <div className="fields">
+                  <label>
+                    Verkauft über
+                    <select
+                      value={a.channel}
+                      onChange={(e) =>
+                        patch({ channel: e.target.value as Item["channel"] })
+                      }
+                    >
+                      {platforms.map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {field("soldAt", "Verkauft am", "date", true)}
+                  {price("sale", "Verkaufspreis", !sold(item))}
+                  {price("received", "Porto erhalten")}
+                  {price("fees", "Gebühren")}
+                  {price("shipping", "Versandkosten")}
+                  {price("packing", "Verpackung")}
+                  <label>
+                    Übergabe
+                    <select
+                      value={a.delivery}
+                      onChange={(e) =>
+                        patch({ delivery: e.target.value as Item["delivery"] })
+                      }
+                    >
+                      {["Offen", "Versendet", "Abgeholt"].map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {field("tracking", "Sendungsnummer")}
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={a.paid}
+                      onChange={(e) => patch({ paid: e.target.checked })}
+                    />
+                    Bezahlt
+                  </label>
+                </div>
+                <h3>Ergebnis {euro(profit(a))}</h3>
+              </section>
+            )}
+            <div className="fields primary-fields">
+              {field("name", "Artikelname", "text", true)}
+              <label>
+                Status
+                <select
+                  value={a.state}
+                  onChange={(e) =>
+                    patch({
+                      state: e.target.value as Item["state"],
+                      soldAt:
+                        a.soldAt ||
+                        (e.target.value === "Verkauft" ? today() : ""),
+                    })
                   }
+                >
+                  {states.map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+              {field("category", "Kategorie")}
+              {field("location", "Lagerort")}
+              {price("cost", "Einkauf")}
+              {price("price", "Wunschpreis")}
+            </div>
+            <label>
+              Beschreibung
+              <textarea
+                value={a.description}
+                onChange={(e) => patch({ description: e.target.value })}
+              />
+            </label>
+            <details open={openListings}>
+              <summary
+                onClick={(event) => {
+                  event.preventDefault();
+                  remember("listings", !openListings);
                 }}
               >
-                <Download />
-              </button>
-              <button
-                type="button"
-                aria-label="Anhang entfernen"
-                onClick={() => patch({ files: a.files.filter((x) => x !== f) })}
-              >
-                <X />
-              </button>
-            </div>
-          ))}
-          {sold(a) && (
-            <section>
-              <h3>Verkauf & Versand</h3>
-              <div className="fields">
-                <label>
-                  Verkauft über
-                  <select
-                    value={a.channel}
-                    onChange={(e) =>
-                      patch({ channel: e.target.value as Item["channel"] })
-                    }
+                Anzeigen & Plattformpreise
+              </summary>
+              {platforms.map((platform) => {
+                const listing = a.listings[platform];
+                const edit = (value: Partial<typeof listing>) =>
+                  updateListing(platform, value);
+                return (
+                  <section
+                    key={platform}
+                    className="platform-listing"
+                    aria-label={platform}
                   >
-                    {platforms.map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
-                </label>
-                {field("soldAt", "Verkauft am", "date", true)}
-                {price("sale", "Verkaufspreis")}
-                {price("received", "Porto erhalten")}
-                {price("fees", "Gebühren")}
-                {price("shipping", "Versandkosten")}
-                {price("packing", "Verpackung")}
-                <label>
-                  Übergabe
-                  <select
-                    value={a.delivery}
-                    onChange={(e) =>
-                      patch({ delivery: e.target.value as Item["delivery"] })
-                    }
-                  >
-                    {["Offen", "Versendet", "Abgeholt"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
-                </label>
-                {field("tracking", "Sendungsnummer")}
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={a.paid}
-                    onChange={(e) => patch({ paid: e.target.checked })}
-                  />
-                  Bezahlt
-                </label>
-              </div>
-              <h3>Ergebnis {euro(profit(a))}</h3>
-            </section>
-          )}
-          <div className="fields">
-            {field("reminder", "Wiedervorlage", "date")}
-            {field("note", "Erinnerungstext")}
-          </div>
-          <details open={openHistory}>
-            <summary
-              onClick={(event) => {
-                event.preventDefault();
-                remember("history", !openHistory);
-              }}
-            >
-              Preisverlauf & QR-Code
-            </summary>
-            {a.history.map((v, i) => (
-              <p key={i}>
-                {datum(v.date)} · {euro(v.price)}
-              </p>
-            ))}
-            <QRCodeSVG
-              value={location.origin + "/#" + a.id}
-              size={160}
-              marginSize={4}
-            />
-            <p>Artikel auf diesem Server öffnen</p>
-          </details>
-          <details open={openListings}>
-            <summary
-              onClick={(event) => {
-                event.preventDefault();
-                remember("listings", !openListings);
-              }}
-            >
-              Anzeigen & Plattformpreise
-            </summary>
-            {platforms.map((platform) => {
-              const listing = a.listings[platform];
-              const edit = (value: Partial<typeof listing>) =>
-                patch({
-                  listings: {
-                    ...a.listings,
-                    [platform]: { ...listing, ...value },
-                  },
-                });
-              return (
-                <section
-                  key={platform}
-                  className="platform-listing"
-                  aria-label={platform}
-                >
-                  <label>
-                    {platform}-Anzeigenlink
-                    <input
-                      type="url"
-                      placeholder="https://"
-                      value={listing.url}
-                      onChange={(event) => edit({ url: event.target.value })}
-                    />
-                  </label>
-                  <ListingImport
-                    key={listing.url.trim()}
-                    platform={platform}
-                    url={listing.url.trim()}
-                    item={a}
-                    apply={(imported) => applyListing(platform, imported)}
-                    setImporting={setImporting}
-                  />
-                  <div className="fields">
-                    <Price
-                      label="Angebot"
-                      value={listing.price}
-                      change={(price) => edit({ price })}
-                    />
-                    <label className="check">
+                    <label>
+                      {platform}-Anzeigenlink
                       <input
-                        type="checkbox"
-                        checked={listing.active}
-                        onChange={(event) =>
-                          edit({ active: event.target.checked })
-                        }
+                        type="url"
+                        placeholder="https://"
+                        value={listing.url}
+                        onChange={(event) => edit({ url: event.target.value })}
                       />
-                      {platform} aktiv
                     </label>
-                  </div>
-                  {/^https:\/\//i.test(listing.url) && (
-                    <a target="_blank" rel="noreferrer" href={listing.url}>
-                      Anzeige öffnen ↗
-                    </a>
-                  )}
-                  {!!listing.attributes?.length && (
-                    <dl className="listing-attributes">
-                      {listing.attributes.map(({ label, value }) => (
-                        <div key={label}>
-                          <dt>{label}</dt>
-                          <dd>{value}</dd>
+                    <ListingImport
+                      key={listing.url.trim()}
+                      platform={platform}
+                      url={listing.url.trim()}
+                      item={a}
+                      pending={pending}
+                      saved={
+                        listing.preview === item.listings[platform].preview
+                      }
+                      archive={(preview, files) =>
+                        archiveListing(platform, preview, files)
+                      }
+                      apply={(imported) => applyListing(platform, imported)}
+                      setImporting={setImporting}
+                    />
+                    <div className="fields">
+                      <Price
+                        label="Angebot"
+                        value={listing.price}
+                        change={(price) => edit({ price })}
+                      />
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={listing.active}
+                          onChange={(event) =>
+                            edit({ active: event.target.checked })
+                          }
+                        />
+                        {platform} aktiv
+                      </label>
+                    </div>
+                    {platform === "Kleinanzeigen" &&
+                      listing.active &&
+                      !sold(a) && (
+                        <div className="fields renewal-fields">
+                          <label>
+                            Aktiv seit / zuletzt verlängert
+                            <input
+                              type="date"
+                              required
+                              max={today()}
+                              value={kleinanzeigenSince(a)}
+                              onChange={(event) =>
+                                edit({
+                                  activeSince: event.target.value || undefined,
+                                })
+                              }
+                            />
+                            {!listing.activeSince && (
+                              <small>
+                                Geschätzt anhand des ersten Preisverlaufs
+                              </small>
+                            )}
+                          </label>
+                          <button type="button" onClick={markRenewed}>
+                            Verlängert & speichern
+                          </button>
                         </div>
-                      ))}
-                    </dl>
-                  )}
-                </section>
-              );
-            })}
-          </details>
-        </fieldset>
+                      )}
+                    {/^https:\/\//i.test(listing.url) && (
+                      <a target="_blank" rel="noreferrer" href={listing.url}>
+                        Anzeige öffnen ↗
+                      </a>
+                    )}
+                    {!!listing.attributes?.length && (
+                      <dl className="listing-attributes">
+                        {listing.attributes.map(({ label, value }) => (
+                          <div key={label}>
+                            <dt>{label}</dt>
+                            <dd>{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </section>
+                );
+              })}
+            </details>
+            <div className="actions">
+              {[false, true].map((r) => (
+                <label className="button" key={String(r)}>
+                  {r ? <Paperclip /> : <Camera />}
+                  {r ? "Belege" : "Fotos"} hinzufügen
+                  <input
+                    hidden
+                    multiple
+                    type="file"
+                    accept={
+                      "image/png,image/jpeg,image/webp" +
+                      (r ? ",application/pdf" : "")
+                    }
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      if (files.length)
+                        attach(
+                          files.map((file) => ({ file })),
+                          r,
+                        );
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            {a.files.map((f) => (
+              <div className="line" key={f.id}>
+                {f.type !== "application/pdf" && (
+                  <Photo file={f} local={pending[f.id]} />
+                )}
+                <span>
+                  {f.receipt ? "Beleg" : "Foto"} · {f.name}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Herunterladen"
+                  onClick={async () => {
+                    try {
+                      download(pending[f.id] || (await fetchBlob(f)), f.name);
+                    } catch {
+                      E("Download fehlgeschlagen");
+                    }
+                  }}
+                >
+                  <Download />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Anhang entfernen"
+                  onClick={() =>
+                    patch({ files: a.files.filter((x) => x !== f) })
+                  }
+                >
+                  <X />
+                </button>
+              </div>
+            ))}
+            <div className="fields">
+              {field("reminder", "Wiedervorlage", "date")}
+              {field("note", "Erinnerungstext")}
+            </div>
+            <details open={openHistory}>
+              <summary
+                onClick={(event) => {
+                  event.preventDefault();
+                  remember("history", !openHistory);
+                }}
+              >
+                Preisverlauf & QR-Code
+              </summary>
+              {a.history.map((v, i) => (
+                <p key={i}>
+                  {datum(v.date)} · {euro(v.price)}
+                </p>
+              ))}
+              <QRCodeSVG
+                value={location.origin + "/#" + a.id}
+                size={160}
+                marginSize={4}
+              />
+              <p>Artikel auf diesem Server öffnen</p>
+            </details>
+          </fieldset>
+        </div>
         <footer>
           {error && <p role="alert">{error}</p>}
           <div className="actions">

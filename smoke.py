@@ -1,5 +1,7 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
+from datetime import date, timedelta
+import json
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlparse
 from zipfile import ZipFile
@@ -32,6 +34,7 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     p.locator('input[type=file]').first.set_input_files(dict(name='test.png',mimeType='image/png',buffer=png))
     p.locator('input[type=file]').last.set_input_files(dict(name='test.pdf',mimeType='application/pdf',buffer=b'%PDF-1.4'))
     click('Speichern')
+    p.locator('form').wait_for(state='detached')
     p.get_by_text('Vinted deaktivieren',exact=False).wait_for()
     p.reload()
     p.get_by_text('14,50',exact=False).first.wait_for()
@@ -109,6 +112,7 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     assert p.get_by_role('region', name='Kleinanzeigen', exact=True).get_by_label('Angebot').input_value() == '24.99'
     fits()
     click('Speichern')
+    p.locator('form').wait_for(state='detached')
     product = p.locator('.product').filter(has_text='Importierte Kamera')
     product.locator('img').wait_for()
     product.click()
@@ -119,8 +123,139 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     listings.click()
     p.locator('form select').first.select_option('Inseriert')
     click('Speichern')
+    p.locator('form').wait_for(state='detached')
     p.reload()
     product.click()
     assert not listings.locator('..').evaluate('(details) => details.open')
     assert history.locator('..').evaluate('(details) => details.open')
+    # New links are backed up independently, even without importing their fields.
+    listings.click()
+    vinted_url = 'https://www.vinted.de/items/12345-kamera'
+    ebay_url = 'https://www.ebay.de/itm/123456789012'
+    def other_ad(route):
+        query = parse_qs(urlparse(route.request.url).query)
+        platform = query['plattform'][0]
+        if query.get('typ') == ['bild']:
+            route.fulfill(content_type='image/png', body=png)
+        else:
+            route.fulfill(json={
+                'title': platform + ' Kamera',
+                'description': platform + ' Beschreibung',
+                'shortDescription': False,
+                'price': 3000,
+                'category': 'Foto',
+                'attributes': [{'label': 'Zustand', 'value': 'Gut'}],
+                'images': ['https://i.ebayimg.com/images/kamera.jpg' if platform == 'eBay'
+                           else 'https://images1.vinted.net/kamera.jpg'],
+            })
+    p.unroute('**/api/anzeigen-import?*', imported_ad)
+    p.route('**/api/anzeigen-import?*', other_ad)
+    fill('Vinted-Anzeigenlink', vinted_url)
+    fill('eBay-Anzeigenlink', ebay_url)
+    vinted = p.get_by_role('region', name='Vinted', exact=True)
+    vinted.get_by_role('button', name='Vorschau laden', exact=True).click()
+    vinted.get_by_text('Vinted Kamera', exact=True).wait_for()
+    vinted.get_by_role('button', name='Abbrechen', exact=True).click()
+    p.get_by_label('Kleinanzeigen aktiv').check()
+    since = p.get_by_label('Aktiv seit / zuletzt verlängert')
+    since.fill((date.today() - timedelta(days=51)).isoformat())
+    click('Speichern')
+    p.locator('form').wait_for(state='detached')
+    assert 'renewal-due' not in product.get_attribute('class')
+    p.reload()
+    product.click()
+    p.unroute('**/api/anzeigen-import?*', other_ad)
+    p.route('**/api/anzeigen-import?*', lambda route: route.fulfill(status=502))
+    ka = p.get_by_role('region', name='Kleinanzeigen', exact=True)
+    # The archive is usable after the marketplace goes offline, including its photos.
+    p.get_by_role('button', name='Anhang entfernen').click()
+    fill('Beschreibung', 'Geänderte Beschreibung')
+    ka.get_by_role('button', name='Gesicherte Vorschau öffnen').click()
+    archive = p.get_by_role('dialog', name='Gesicherte Kleinanzeigen-Vorschau')
+    archive.locator('img').wait_for()
+    assert archive.get_by_text(description, exact=True).is_visible()
+    assert p.evaluate('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth')
+    archive.get_by_role('button', name='Alles auswählen').click()
+    archive.get_by_role('button', name='Auswahl übernehmen').click()
+    assert p.locator('form textarea').input_value() == description
+    p.locator('form .line img').wait_for()
+    assert p.locator('form .line img').count() == 1
+    for platform in ['Vinted', 'eBay']:
+        p.get_by_role('region', name=platform, exact=True).get_by_role('button', name='Gesicherte Vorschau öffnen').click()
+        archive = p.get_by_role('dialog', name=f'Gesicherte {platform}-Vorschau')
+        archive.get_by_text(platform + ' Beschreibung', exact=True).wait_for()
+        archive.locator('img').wait_for()
+        archive.get_by_role('button', name='Vorschau schließen').click()
+    # The deadline starts exactly on day 52 and is cleared by recording renewal.
+    since.fill((date.today() - timedelta(days=52)).isoformat())
+    click('Speichern')
+    p.locator('form').wait_for(state='detached')
+    product.locator('.renewal-label').wait_for()
+    p.reload()
+    product.locator('.renewal-label').wait_for()
+    product.click()
+    assert p.get_by_text('Kleinanzeigen verlängern', exact=True).last.is_visible()
+    click('Als verlängert markieren')
+    p.locator('form').wait_for(state='detached')
+    product.locator('.renewal-label').wait_for(state='detached')
+    p.reload()
+    assert 'renewal-due' not in product.get_attribute('class')
+    product.click()
+    assert since.input_value() == date.today().isoformat()
+    # Sell from the article header and verify grouping, sale price and platform.
+    click('Verkaufen')
+    p.get_by_label('Verkauft über').select_option('eBay')
+    fill('Verkaufspreis', '37.50')
+    click('Speichern')
+    p.locator('form').wait_for(state='detached')
+    sold_group = p.locator('.article-group').filter(has_text='Verkaufte Artikel')
+    sold_group.locator('.product').filter(has_text='Importierte Kamera').get_by_text('37,50', exact=False).wait_for()
+    assert 'renewal-due' not in product.get_attribute('class')
+    # Verify both shared and archive-only image files are part of the backup.
+    click('Einstellungen')
+    with p.expect_download() as d:
+        click('Backup erstellen')
+    archive_path = Path(tmp) / 'anzeigen-backup.zip'
+    d.value.save_as(archive_path)
+    with ZipFile(archive_path) as z:
+        items = json.loads(z.read('kontor.json'))['items']
+        article = next(a for a in items if a['name'] == 'Importierte Kamera')
+        for platform in ['Kleinanzeigen', 'Vinted', 'eBay']:
+            f = article['listings'][platform]['preview']['photos'][0]
+            assert f['id'] in z.namelist()
+    # Restore into a different browser context with no existing attachments.
+    p = browser.new_page(viewport={'width': 390, 'height': 844})
+    p.set_default_timeout(5000)
+    p.goto(os.getenv('APP_URL', 'http://localhost:5173'))
+    p.on('dialog', lambda dialog: dialog.accept())
+    p.route('**/api/anzeigen-import?*', lambda route: route.fulfill(status=502))
+    click('Einstellungen')
+    p.locator('input[type=file]').set_input_files(archive_path)
+    p.get_by_text('Bitte warten …').wait_for(state='hidden')
+    click('Artikel')
+    product = p.locator('.product').filter(has_text='Importierte Kamera')
+    product.locator('img').wait_for()
+    product.click()
+    # Sold articles open their platform section by default.
+    for platform in ['Kleinanzeigen', 'Vinted', 'eBay']:
+        p.get_by_role('region', name=platform, exact=True).get_by_role('button', name='Gesicherte Vorschau öffnen').click()
+        archive = p.get_by_role('dialog', name=f'Gesicherte {platform}-Vorschau')
+        archive.locator('img').wait_for()
+        archive.get_by_role('button', name='Vorschau schließen').click()
+    p.get_by_role('region', name='Kleinanzeigen', exact=True).get_by_role('button', name='Gesicherte Vorschau öffnen').click()
+    archive = p.get_by_role('dialog', name='Gesicherte Kleinanzeigen-Vorschau')
+    archive.locator('img').wait_for()
+    with p.expect_download() as d:
+        archive.get_by_role('button', name='Foto speichern').click()
+    assert Path(d.value.path()).read_bytes() == png
+    archive.get_by_role('button', name='Vorschau schließen').click()
+    for size in [dict(width=390, height=844), dict(width=1366, height=850)]:
+        p.set_viewport_size(size)
+        fits()
+        assert p.locator('form').evaluate('(form) => form.getBoundingClientRect().width <= innerWidth && form.getBoundingClientRect().height <= innerHeight')
+        assert p.locator('.editor-scroll').evaluate('(fields) => fields.scrollWidth <= fields.clientWidth')
+        assert p.locator('form header').bounding_box()['y'] >= 0
+        footer = p.locator('form footer').bounding_box()
+        assert footer['y'] + footer['height'] <= size['height']
+        assert p.locator('form footer').get_by_role('button', name='Speichern').is_visible()
     print('OK')

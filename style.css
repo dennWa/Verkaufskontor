@@ -519,3 +519,212 @@ footer .primary {
     padding: 8px 5px;
   }
 }
+
+/* The editor keeps its actions visible while its contents scroll. */
+.editor-form {
+  width: min(900px, calc(100% - 32px));
+  max-height: min(94dvh, 960px);
+  overflow: clip;
+}
+.editor-form > header,
+.editor-form > footer {
+  flex-shrink: 0;
+}
+.editor-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-block: 1px solid var(--border);
+  scrollbar-gutter: stable;
+}
+.editor-scroll > fieldset {
+  border: 0;
+  padding: 20px 24px;
+  overflow: visible;
+}
+.editor-form > header h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.editor-header-actions {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+.editor-form textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+.platform-listing {
+  padding-inline: 8px;
+}
+.listing-buttons {
+  justify-content: flex-start;
+}
+.sale-section {
+  border: 1px solid var(--border);
+}
+.sale-section > h3:last-child {
+  margin-top: 16px;
+}
+.renewal-fields {
+  align-items: end;
+}
+.renewal-due,
+.renewal-banner {
+  background: #e8882420;
+  border: 1px solid #d88a37;
+  border-radius: 12px;
+}
+.line.renewal-due {
+  margin-block: 4px;
+  padding-inline: 10px;
+}
+.line.renewal-due:hover {
+  background: #e8882430;
+}
+.renewal-label,
+.renewal-banner h3 {
+  color: #b55c16;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+[data-theme="dark"] .renewal-label,
+[data-theme="dark"] .renewal-banner h3 {
+  color: #ffb86f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .renewal-label,
+  :root:not([data-theme="light"]) .renewal-banner h3 {
+    color: #ffb86f;
+  }
+}
+.renewal-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.renewal-banner h3 {
+  margin: 0;
+}
+.renewal-banner button {
+  border-color: #d88a37;
+}
+.group-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+}
+.group-heading small {
+  padding: 3px 9px;
+  border-radius: 12px;
+  background: var(--wash);
+}
+.article-group + .article-group {
+  border-top: 2px solid var(--border);
+  margin-top: 24px;
+  padding-top: 10px;
+}
+.notice {
+  padding: 12px 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.archive-dialog {
+  width: min(760px, calc(100% - 32px));
+  max-height: 90dvh;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--border);
+  padding: 0;
+  border-radius: 18px;
+  overflow: hidden;
+}
+.archive-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.archive-dialog::backdrop {
+  background: #06292188;
+}
+.archive-dialog > header {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.dialog-content {
+  min-height: 0;
+  display: grid;
+  gap: 14px;
+  padding: 18px 22px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.archive-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+.archive-photos > div {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.archive-photos img {
+  width: 100%;
+  height: 140px;
+  object-fit: contain;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.archive-dialog .import-choice {
+  padding-block: 10px;
+  border-top: 1px solid var(--border);
+}
+.archive-dialog .import-value {
+  max-height: none;
+}
+@media (max-width: 800px) {
+  .editor-form {
+    max-height: 100dvh;
+    width: 100%;
+  }
+  .editor-scroll > fieldset {
+    padding: 12px;
+  }
+  .editor-form h2,
+  .archive-dialog h2 {
+    font-size: 19px;
+  }
+  .editor-form > header {
+    gap: 6px;
+  }
+  .archive-dialog {
+    width: calc(100% - 16px);
+    max-height: 94dvh;
+    border-radius: 13px;
+  }
+  .archive-dialog > header,
+  .dialog-content {
+    padding: 12px;
+  }
+}
+@media (max-width: 420px) {
+  .primary-fields > label:nth-child(-n + 2),
+  .renewal-fields > label {
+    grid-column: 1 / -1;
+  }
+  .renewal-fields > button {
+    grid-column: 1 / -1;
+  }
+  .listing-buttons > button {
+    flex: 1 1 100%;
+  }
+}

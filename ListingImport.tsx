@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import type { Item } from "./data";
+import { createPortal } from "react-dom";
+import { Download, X } from "lucide-react";
+import {
+  download,
+  fetchBlob,
+  listingDataSchema,
+  today,
+  type Attachment,
+  type Item,
+  type ListingPreview,
+} from "./data";
+import { Photo } from "./Photo";
 
 type Platform = keyof Item["listings"];
 type Attributes = NonNullable<Item["listings"][Platform]["attributes"]>;
-type ListingData = {
-  title: string;
-  description: string;
-  shortDescription: boolean;
-  category: string;
-  price?: number;
-  attributes: Attributes;
-  images: string[];
-};
-export type ImportedPhoto = { file: File; source: string };
 export type ImportedListing = {
   name?: string;
   description?: string;
@@ -20,7 +21,7 @@ export type ImportedListing = {
   price?: number;
   platformPrice?: number;
   attributes?: Attributes;
-  photos: ImportedPhoto[];
+  photos: Attachment[];
 };
 
 function endpoint(platform: Platform, url: string, image = false) {
@@ -43,51 +44,84 @@ function photoSource(url: string) {
   );
 }
 
-async function downloadPhotos(
+export async function captureListing(
   platform: Platform,
-  urls: string[],
-  signal: AbortSignal,
+  url: string,
+  previous?: ListingPreview,
+  signal?: AbortSignal,
 ) {
-  const photos: ImportedPhoto[] = [];
-  for (let offset = 0; offset < urls.length && !signal.aborted; offset += 4) {
+  const response = await fetch(endpoint(platform, url), { signal });
+  if (!response.headers.get("content-type")?.includes("application/json"))
+    throw Error("Der Anzeigenimport ist hier derzeit nicht verfügbar.");
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error);
+  const listing = listingDataSchema.parse(data);
+  const files: Record<string, File> = {};
+  const photos: Attachment[] = [];
+  // Fetch every available photo, including photos not selected for the article.
+  for (let offset = 0; offset < listing.images.length; offset += 4) {
+    signal?.throwIfAborted();
     const results = await Promise.allSettled(
-      urls.slice(offset, offset + 4).map(async (url, index) => {
-        const response = await fetch(endpoint(platform, url, true), { signal });
-        if (!response.ok) throw Error();
-        const blob = await response.blob();
-        const extension =
-          imageExtensions[blob.type as keyof typeof imageExtensions];
-        if (!extension || !blob.size || blob.size > 15_000_000) throw Error();
-        return {
-          source: photoSource(url),
-          file: new File(
-            [blob],
-            platform + "-" + (offset + index + 1) + "." + extension,
-            { type: blob.type },
-          ),
-        };
+      listing.images.slice(offset, offset + 4).map(async (url, index) => {
+        const source = photoSource(url);
+        try {
+          const response = await fetch(endpoint(platform, url, true), {
+            signal,
+          });
+          if (!response.ok) throw Error();
+          const blob = await response.blob();
+          const type = blob.type as keyof typeof imageExtensions;
+          const extension = imageExtensions[type];
+          if (!extension || !blob.size || blob.size > 15_000_000) throw Error();
+          const name = platform + "-" + (offset + index + 1) + "." + extension;
+          const id = crypto.randomUUID();
+          files[id] = new File([blob], name, { type });
+          return { id, name, type, receipt: false, source };
+        } catch (error) {
+          // Keep the already backed-up image if its server is now unavailable.
+          const saved = previous?.photos.find(
+            (photo) => photo.source === source,
+          );
+          if (saved) return saved;
+          throw error;
+        }
       }),
     );
     for (const result of results)
       if (result.status === "fulfilled") photos.push(result.value);
   }
-  return photos;
+  signal?.throwIfAborted();
+  const preview: ListingPreview = {
+    ...listing,
+    url,
+    capturedAt: today(),
+    photos,
+  };
+  return { preview, files };
 }
 
 export function ListingImport({
   platform,
   url,
   item,
+  pending,
+  saved,
+  archive,
   apply,
   setImporting,
 }: {
   platform: Platform;
   url: string;
   item: Item;
+  pending: Record<string, File>;
+  saved: boolean;
+  archive: (preview: ListingPreview, files: Record<string, File>) => void;
   apply: (listing: ImportedListing) => void;
   setImporting: (value: boolean) => void;
 }) {
-  const [preview, setPreview] = useState<ListingData>();
+  const stored = item.listings[platform].preview;
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -95,18 +129,19 @@ export function ListingImport({
 
   async function load() {
     setLoading(true);
+    setImporting(true);
     setMessage("");
     const controller = new AbortController();
     request.current = controller;
     try {
-      const response = await fetch(endpoint(platform, url), {
-        signal: controller.signal,
-      });
-      if (!response.headers.get("content-type")?.includes("application/json"))
-        throw Error("Der Anzeigenimport ist hier derzeit nicht verfügbar.");
-      const data = await response.json();
-      if (!response.ok) throw Error(data.error);
-      if (!controller.signal.aborted) setPreview(data);
+      const { preview, files } = await captureListing(
+        platform,
+        url,
+        stored,
+        controller.signal,
+      );
+      archive(preview, files);
+      setPreviewOpen(true);
     } catch (error) {
       if (!controller.signal.aborted)
         setMessage(
@@ -115,54 +150,163 @@ export function ListingImport({
             : "Die Anzeige konnte nicht geladen werden.",
         );
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setImporting(false);
+      }
     }
   }
+  const validUrl = /^https:\/\//i.test(url);
+  if (!validUrl && !stored) return null;
 
-  if (!/^https:\/\//i.test(url)) return null;
+  function confirm(selection: ImportedListing, missing: number, count: number) {
+    apply(selection);
+    setPreviewOpen(false);
+    setArchiveOpen(false);
+    setMessage(
+      missing
+        ? `${missing} von ${count} Fotos konnten nicht geladen werden.`
+        : "Auswahl übernommen. Mit „Speichern“ sicherst du die Änderungen.",
+    );
+  }
 
   return (
     <div className="listing-import">
-      {preview ? (
+      <div className="actions listing-buttons">
+        {validUrl && !previewOpen && (
+          <button type="button" disabled={loading} onClick={load}>
+            {loading ? "Vorschau und Fotos werden geladen …" : "Vorschau laden"}
+          </button>
+        )}
+        {stored && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setArchiveOpen(true)}
+          >
+            Gesicherte Vorschau öffnen
+          </button>
+        )}
+      </div>
+      {stored && (
+        <small>
+          Anzeigenkopie vom {stored.capturedAt.split("-").reverse().join(".")} ·{" "}
+          {stored.photos.length} von {stored.images.length} Fotos
+          {!saved && " · wird beim Speichern des Artikels gesichert"}
+        </small>
+      )}
+      {previewOpen && stored && (
         <ImportPreview
-          listing={preview}
+          listing={stored}
           item={item}
           platform={platform}
-          cancel={() => setPreview(undefined)}
-          confirm={async (selection, urls) => {
-            const controller = new AbortController();
-            request.current = controller;
-            setImporting(true);
-            try {
-              const photos = await downloadPhotos(
-                platform,
-                urls,
-                controller.signal,
-              );
-              if (controller.signal.aborted) return;
-              apply({ ...selection, photos });
-              const skipped = urls.length - photos.length;
-              setMessage(
-                skipped
-                  ? `${skipped} von ${urls.length} Fotos konnten nicht geladen werden.`
-                  : "Auswahl übernommen. Mit „Speichern“ sicherst du die Änderungen.",
-              );
-              setPreview(undefined);
-            } finally {
-              if (!controller.signal.aborted) setImporting(false);
-            }
-          }}
+          cancel={() => setPreviewOpen(false)}
+          confirm={confirm}
         />
-      ) : (
-        <div className="actions">
-          <span>Vorhandene Anzeigenangaben übernehmen?</span>
-          <button type="button" disabled={loading} onClick={load}>
-            {loading ? "Anzeige wird geladen …" : "Vorschau laden"}
-          </button>
-        </div>
+      )}
+      {archiveOpen && stored && (
+        <ArchiveDialog
+          platform={platform}
+          listing={stored}
+          item={item}
+          pending={pending}
+          close={() => setArchiveOpen(false)}
+          confirm={confirm}
+        />
       )}
       {message && <p role="status">{message}</p>}
     </div>
+  );
+}
+
+function ArchiveDialog({
+  platform,
+  listing,
+  item,
+  pending,
+  close,
+  confirm,
+}: {
+  platform: Platform;
+  listing: ListingPreview;
+  item: Item;
+  pending: Record<string, File>;
+  close: () => void;
+  confirm: (selection: ImportedListing, missing: number, count: number) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="archive-dialog"
+      aria-label={`Gesicherte ${platform}-Vorschau`}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+    >
+      <header>
+        <div>
+          <small>
+            {platform} · {listing.capturedAt.split("-").reverse().join(".")}
+          </small>
+          <h2>Gesicherte Vorschau</h2>
+        </div>
+        <button type="button" aria-label="Vorschau schließen" onClick={close}>
+          <X />
+        </button>
+      </header>
+      <div className="dialog-content">
+        <a href={listing.url} target="_blank" rel="noreferrer">
+          Ursprüngliche Anzeige öffnen ↗
+        </a>
+        {listing.photos.length > 0 && (
+          <div className="archive-photos">
+            {listing.photos.map((file) => (
+              <div key={file.id}>
+                <Photo file={file} local={pending[file.id]} />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      download(
+                        pending[file.id] || (await fetchBlob(file)),
+                        file.name,
+                      );
+                    } catch {
+                      setError(
+                        "Das gesicherte Foto konnte nicht geladen werden.",
+                      );
+                    }
+                  }}
+                >
+                  <Download /> Foto speichern
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {listing.photos.length < listing.images.length && (
+          <p>
+            {listing.images.length - listing.photos.length} Fotos waren beim
+            Sichern nicht abrufbar.
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <ImportPreview
+          listing={listing}
+          item={item}
+          platform={platform}
+          cancel={close}
+          confirm={confirm}
+        />
+      </div>
+    </dialog>,
+    document.body,
   );
 }
 
@@ -173,19 +317,22 @@ function ImportPreview({
   cancel,
   confirm,
 }: {
-  listing: ListingData;
+  listing: ListingPreview;
   platform: Platform;
   item: Item;
   cancel: () => void;
-  confirm: (
-    selection: Omit<ImportedListing, "photos">,
-    urls: string[],
-  ) => Promise<void>;
+  confirm: (selection: ImportedListing, missing: number, count: number) => void;
 }) {
   const current = item.listings[platform];
   const photoSources = new Set(item.files.map((file) => file.source));
   const images = listing.images.filter(
     (url) => !photoSources.has(photoSource(url)),
+  );
+  const photos = listing.photos.filter(
+    (file) =>
+      !item.files.some(
+        (f) => f.id === file.id || (file.source && f.source === file.source),
+      ),
   );
   const euro =
     listing.price === undefined
@@ -238,7 +385,9 @@ function ImportPreview({
     {
       field: "photos",
       label: "Fotos",
-      text: images.length ? `${images.length} verfügbar` : "",
+      text: images.length
+        ? `${photos.length} von ${images.length} verfügbar`
+        : "",
       filled: false,
     },
   ] as const;
@@ -247,11 +396,20 @@ function ImportPreview({
       .filter(({ text, filled }) => text && !filled)
       .map(({ field }) => field),
   );
-  const [applying, setApplying] = useState(false);
   const selected = (field: string) => checked.includes(field);
 
   return (
     <>
+      <button
+        type="button"
+        onClick={() =>
+          setChecked(
+            choices.filter(({ text }) => text).map(({ field }) => field),
+          )
+        }
+      >
+        Alles auswählen
+      </button>
       {choices
         .filter(({ text }) => text)
         .map(({ field, label, text, filled }) => (
@@ -276,39 +434,38 @@ function ImportPreview({
           </div>
         ))}
       <div className="actions">
-        <button type="button" disabled={applying} onClick={cancel}>
+        <button type="button" onClick={cancel}>
           Abbrechen
         </button>
         <button
           className="primary"
           type="button"
-          disabled={!checked.length || applying}
-          onClick={async () => {
-            setApplying(true);
-            try {
-              await confirm(
-                {
-                  name: selected("name") ? listing.title : undefined,
-                  description: selected("description")
-                    ? listing.description
-                    : undefined,
-                  category: selected("category") ? listing.category : undefined,
-                  price: selected("price") ? listing.price : undefined,
-                  platformPrice: selected("platformPrice")
-                    ? listing.price
-                    : undefined,
-                  attributes: selected("attributes")
-                    ? listing.attributes
-                    : undefined,
-                },
-                selected("photos") ? images : [],
-              );
-            } finally {
-              setApplying(false);
-            }
-          }}
+          disabled={!checked.length}
+          onClick={() =>
+            confirm(
+              {
+                name: selected("name") ? listing.title : undefined,
+                description: selected("description")
+                  ? listing.description
+                  : undefined,
+                category: selected("category") ? listing.category : undefined,
+                price: selected("price") ? listing.price : undefined,
+                platformPrice: selected("platformPrice")
+                  ? listing.price
+                  : undefined,
+                attributes: selected("attributes")
+                  ? listing.attributes
+                  : undefined,
+                photos: selected("photos") ? photos : [],
+              },
+              selected("photos")
+                ? Math.max(0, images.length - photos.length)
+                : 0,
+              images.length,
+            )
+          }
         >
-          {applying ? "Wird übernommen …" : "Auswahl übernehmen"}
+          Auswahl übernehmen
         </button>
       </div>
     </>
