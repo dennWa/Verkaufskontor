@@ -66,7 +66,6 @@ const icons = [
 ];
 function tasks(a: Item) {
   const t: string[] = [];
-  if (a.reminder && a.reminder <= today()) t.push(a.note || "Wiedervorlage");
   if (kleinanzeigenDue(a)) t.push("Kleinanzeigen verlängern");
   if (sold(a)) {
     if (!a.paid) t.push("Zahlung prüfen");
@@ -368,7 +367,7 @@ function App() {
                   ) : (
                     <p>
                       Keine fälligen Aufgaben. Hier erscheinen offene Zahlungen,
-                      Sendungen und Wiedervorlagen.
+                      Sendungen und anstehende Anzeigenverlängerungen.
                     </p>
                   )
                 ) : (

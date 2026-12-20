@@ -160,8 +160,6 @@ export function Editor({
           url: listings[platform].url.trim(),
         };
       }
-      if (listings.Kleinanzeigen.active && !listings.Kleinanzeigen.activeSince)
-        listings.Kleinanzeigen.activeSince = kleinanzeigenSince(next);
       const parsed = schema.safeParse({ ...next, listings, history });
       if (!parsed.success)
         throw Error("Bitte Namen, Preise, Datum und HTTPS-Links prüfen.");
@@ -217,14 +215,8 @@ export function Editor({
     A((previous) => {
       const listing = previous.listings[platform];
       const updated = { ...listing, ...value };
-      if (platform === "Kleinanzeigen") {
-        if (!updated.active) updated.activeSince = undefined;
-        else if (
-          !listing.active ||
-          (value.url !== undefined && value.url.trim() !== listing.url.trim())
-        )
-          updated.activeSince = today();
-      }
+      if (platform === "Kleinanzeigen" && !updated.active)
+        updated.activeSince = undefined;
       return {
         ...previous,
         listings: { ...previous.listings, [platform]: updated },
@@ -481,6 +473,64 @@ export function Editor({
                 onChange={(e) => patch({ description: e.target.value })}
               />
             </label>
+            <div className="actions">
+              {[false, true].map((r) => (
+                <label className="button" key={String(r)}>
+                  {r ? <Paperclip /> : <Camera />}
+                  {r ? "Belege" : "Fotos"} hinzufügen
+                  <input
+                    hidden
+                    multiple
+                    type="file"
+                    accept={
+                      "image/png,image/jpeg,image/webp" +
+                      (r ? ",application/pdf" : "")
+                    }
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      if (files.length)
+                        attach(
+                          files.map((file) => ({ file })),
+                          r,
+                        );
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            {a.files.map((f) => (
+              <div className="line" key={f.id}>
+                {f.type !== "application/pdf" && (
+                  <Photo file={f} local={pending[f.id]} />
+                )}
+                <span>
+                  {f.receipt ? "Beleg" : "Foto"} · {f.name}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Herunterladen"
+                  onClick={async () => {
+                    try {
+                      download(pending[f.id] || (await fetchBlob(f)), f.name);
+                    } catch {
+                      E("Download fehlgeschlagen");
+                    }
+                  }}
+                >
+                  <Download />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Anhang entfernen"
+                  onClick={() =>
+                    patch({ files: a.files.filter((x) => x !== f) })
+                  }
+                >
+                  <X />
+                </button>
+              </div>
+            ))}
             <details open={openListings}>
               <summary
                 onClick={(event) => {
@@ -549,7 +599,6 @@ export function Editor({
                             Aktiv seit / zuletzt verlängert
                             <input
                               type="date"
-                              required
                               max={today()}
                               value={kleinanzeigenSince(a)}
                               onChange={(event) =>
@@ -558,13 +607,12 @@ export function Editor({
                                 })
                               }
                             />
-                            {!listing.activeSince && (
-                              <small>
-                                Geschätzt anhand des ersten Preisverlaufs
-                              </small>
-                            )}
                           </label>
-                          <button type="button" onClick={markRenewed}>
+                          <button
+                            type="button"
+                            disabled={!listing.activeSince}
+                            onClick={markRenewed}
+                          >
                             Verlängert & speichern
                           </button>
                         </div>
@@ -588,68 +636,6 @@ export function Editor({
                 );
               })}
             </details>
-            <div className="actions">
-              {[false, true].map((r) => (
-                <label className="button" key={String(r)}>
-                  {r ? <Paperclip /> : <Camera />}
-                  {r ? "Belege" : "Fotos"} hinzufügen
-                  <input
-                    hidden
-                    multiple
-                    type="file"
-                    accept={
-                      "image/png,image/jpeg,image/webp" +
-                      (r ? ",application/pdf" : "")
-                    }
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files ?? []);
-                      if (files.length)
-                        attach(
-                          files.map((file) => ({ file })),
-                          r,
-                        );
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
-            {a.files.map((f) => (
-              <div className="line" key={f.id}>
-                {f.type !== "application/pdf" && (
-                  <Photo file={f} local={pending[f.id]} />
-                )}
-                <span>
-                  {f.receipt ? "Beleg" : "Foto"} · {f.name}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Herunterladen"
-                  onClick={async () => {
-                    try {
-                      download(pending[f.id] || (await fetchBlob(f)), f.name);
-                    } catch {
-                      E("Download fehlgeschlagen");
-                    }
-                  }}
-                >
-                  <Download />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Anhang entfernen"
-                  onClick={() =>
-                    patch({ files: a.files.filter((x) => x !== f) })
-                  }
-                >
-                  <X />
-                </button>
-              </div>
-            ))}
-            <div className="fields">
-              {field("reminder", "Wiedervorlage", "date")}
-              {field("note", "Erinnerungstext")}
-            </div>
             <details open={openHistory}>
               <summary
                 onClick={(event) => {

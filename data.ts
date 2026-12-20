@@ -68,8 +68,6 @@ export const schema = z
     paid: z.boolean(),
     delivery: z.enum(["Offen", "Versendet", "Abgeholt"]),
     tracking: string,
-    reminder: date,
-    note: string,
     deleted: z.boolean(),
     files: z.array(attachment),
     listings: z.record(z.enum(platforms), listing),
@@ -92,13 +90,14 @@ export function today() {
 }
 export const sold = (a: Item) => a.state === "Verkauft";
 export function kleinanzeigenSince(a: Item) {
-  return a.listings.Kleinanzeigen.activeSince ?? a.history[0]?.date ?? today();
+  return a.listings.Kleinanzeigen.activeSince ?? "";
 }
 export function kleinanzeigenDue(a: Item) {
   return (
     !a.deleted &&
     !sold(a) &&
     a.listings.Kleinanzeigen.active &&
+    !!kleinanzeigenSince(a) &&
     (Date.parse(today()) - Date.parse(kleinanzeigenSince(a))) / 86400000 >= 52
   );
 }
@@ -127,8 +126,6 @@ export function fresh(items: Item[]): Item {
     paid: false,
     delivery: "Offen",
     tracking: "",
-    reminder: "",
-    note: "",
     deleted: false,
     files: [],
     listings: { Kleinanzeigen: listing, Vinted: listing, eBay: listing },

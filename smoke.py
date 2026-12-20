@@ -20,6 +20,10 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     def fits():
         assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
     click('Neuer Artikel')
+    assert p.locator('textarea').evaluate('(el) => el.compareDocumentPosition(document.querySelector("input[type=file]")) & Node.DOCUMENT_POSITION_FOLLOWING')
+    assert p.locator('input[type=file]').first.evaluate('(el) => el.compareDocumentPosition(document.querySelector("details")) & Node.DOCUMENT_POSITION_FOLLOWING')
+    assert not p.get_by_label('Wiedervorlage').count()
+    assert not p.get_by_label('Erinnerungstext').count()
     fill('Artikelname','Testartikel')
     fill('Einkauf','20')
     fill('Wunschpreis','42')
@@ -158,6 +162,13 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     vinted.get_by_role('button', name='Abbrechen', exact=True).click()
     p.get_by_label('Kleinanzeigen aktiv').check()
     since = p.get_by_label('Aktiv seit / zuletzt verlängert')
+    assert since.input_value() == ''
+    assert p.get_by_role('button', name='Verlängert & speichern').is_disabled()
+    click('Speichern')
+    p.locator('form').wait_for(state='detached')
+    p.reload()
+    product.click()
+    assert since.input_value() == ''
     since.fill((date.today() - timedelta(days=51)).isoformat())
     click('Speichern')
     p.locator('form').wait_for(state='detached')
