@@ -495,10 +495,9 @@ function App() {
                     <p>Keine {group.title.toLowerCase()}.</p>
                   )}
                   {group.items.map((a) => (
-                    <button
+                    <div
                       className={`line product${kleinanzeigenDue(a) ? " renewal-due" : ""}`}
                       key={a.id}
-                      onClick={() => A(a)}
                     >
                       <Photo file={a.files.find((f) => !f.receipt)} />
                       <span>
@@ -528,16 +527,31 @@ function App() {
                             <span className="platform-badges">
                               {platforms
                                 .filter((p) => a.listings[p].active)
-                                .map((p) => (
-                                  <abbr
-                                    key={p}
-                                    className="platform-badge"
-                                    data-platform={p}
-                                    title={`${p} aktiv`}
-                                  >
-                                    {p[0].toUpperCase()}
-                                  </abbr>
-                                ))}
+                                .map((p) => {
+                                  const url = a.listings[p].url;
+                                  const badge = {
+                                    className: "platform-badge",
+                                    "data-platform": p,
+                                    children: p[0].toUpperCase(),
+                                  };
+                                  return /^https:\/\//i.test(url) ? (
+                                    <a
+                                      key={p}
+                                      {...badge}
+                                      href={url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      aria-label={p + "-Anzeige öffnen"}
+                                      title={p + "-Anzeige öffnen"}
+                                    />
+                                  ) : (
+                                    <abbr
+                                      key={p}
+                                      {...badge}
+                                      title={p + " aktiv"}
+                                    />
+                                  );
+                                })}
                             </span>
                           )}
                       </span>
@@ -553,8 +567,14 @@ function App() {
                               : "Wunschpreis"}
                         </small>
                       </b>
+                      <button
+                        type="button"
+                        className="product-open"
+                        aria-label={a.name + " bearbeiten"}
+                        onClick={() => A(a)}
+                      />
                       <ChevronRight />
-                    </button>
+                    </div>
                   ))}
                 </div>
               ))}

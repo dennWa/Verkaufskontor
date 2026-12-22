@@ -829,3 +829,31 @@ footer .primary {
     grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 0.35fr);
   }
 }
+
+.product {
+  position: relative;
+}
+.product:hover {
+  background: var(--wash);
+}
+.product-open {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.product-open:hover {
+  background: transparent;
+}
+.platform-badge {
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+}
+a.platform-badge {
+  position: relative;
+  z-index: 1;
+}
+a.platform-badge:hover {
+  border-color: currentColor;
+}

@@ -224,6 +224,14 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     click('Speichern')
     p.locator('form').wait_for(state='detached')
     assert product.locator('.platform-badge').all_text_contents() == ['K', 'V', 'E']
+    for platform, url in [('Kleinanzeigen', listing_url), ('Vinted', vinted_url), ('eBay', ebay_url)]:
+        assert product.get_by_role('link', name=platform + '-Anzeige öffnen').get_attribute('href') == url
+    p.context.route(vinted_url, lambda route: route.fulfill(body='Vinted-Testanzeige'))
+    with p.expect_popup() as popup:
+        product.get_by_role('link', name='Vinted-Anzeige öffnen').click()
+    popup.value.wait_for_url(vinted_url)
+    popup.value.close()
+    assert not p.locator('.editor-form').count()
     fits()
     p.reload()
     product.click()
