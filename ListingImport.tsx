@@ -165,7 +165,7 @@ export function ListingImport({
     setMessage(
       missing
         ? `${missing} von ${count} Fotos konnten nicht geladen werden.`
-        : "Auswahl übernommen. Mit „Speichern“ sicherst du die Änderungen.",
+        : "",
     );
   }
 
@@ -178,22 +178,22 @@ export function ListingImport({
           </button>
         )}
         {stored && (
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => setArchiveOpen(true)}
-          >
-            Gesicherte Vorschau öffnen
-          </button>
+          <div className="listing-archive">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => setArchiveOpen(true)}
+            >
+              Gesicherte Vorschau öffnen
+            </button>
+            <small>
+              {stored.capturedAt.split("-").reverse().join(".")} ·{" "}
+              {stored.photos.length}/{stored.images.length} Fotos
+              {!saved && " · ungespeichert"}
+            </small>
+          </div>
         )}
       </div>
-      {stored && (
-        <small>
-          Anzeigenkopie vom {stored.capturedAt.split("-").reverse().join(".")} ·{" "}
-          {stored.photos.length} von {stored.images.length} Fotos
-          {!saved && " · wird beim Speichern des Artikels gesichert"}
-        </small>
-      )}
       {previewOpen && stored && (
         <ImportPreview
           listing={stored}

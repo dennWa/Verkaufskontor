@@ -7,6 +7,7 @@
   --ink: #172e2b;
   --muted: #60736e;
   --border: #dfe6e3;
+  --field-border: #839790;
   --accent: #11634e;
   --wash: #e2f4eb;
   color-scheme: light;
@@ -17,21 +18,20 @@
   --ink: #eff7f3;
   --muted: #aec3ba;
   --border: #34463f;
+  --field-border: #6d8b7f;
   --accent: #167556;
   --wash: #284137;
   color-scheme: dark;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #101917;
-    --card: #192622;
-    --ink: #eff7f3;
-    --muted: #aec3ba;
-    --border: #34463f;
-    --accent: #167556;
-    --wash: #284137;
-    color-scheme: dark;
-  }
+:root[data-theme="cozy"] {
+  --bg: #f3eddf;
+  --card: #fff9ee;
+  --ink: #332c23;
+  --muted: #685b4c;
+  --border: #e2d5bf;
+  --field-border: #a48f72;
+  --accent: #516343;
+  --wash: #ebe4d2;
 }
 * {
   box-sizing: border-box;
@@ -83,6 +83,11 @@ select {
   padding: 10px 13px;
   border: 1px solid var(--border);
   border-radius: 10px;
+}
+input:not([type="checkbox"], [type="file"]),
+textarea,
+select {
+  border-color: var(--field-border);
 }
 input:not([type="checkbox"]),
 textarea,
@@ -413,15 +418,44 @@ section h3,
   overflow-wrap: anywhere;
 }
 .platform-listing {
-  border-top: 1px solid var(--border);
   margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--platform-color) 35%, var(--border));
+  border-inline-start: 3px solid var(--platform-color);
+  background: color-mix(in srgb, var(--platform-color) 9%, var(--card));
+}
+.platform-listing[data-platform="Kleinanzeigen"] {
+  --platform-color: #589740;
+}
+.platform-listing[data-platform="Vinted"] {
+  --platform-color: #249297;
+}
+.platform-listing[data-platform="eBay"] {
+  --platform-color: #5e78ce;
+}
+.platform-heading,
+.listing-archive {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  row-gap: 4px;
+}
+.platform-heading {
+  justify-content: space-between;
+}
+.platform-heading h3,
+.platform-heading .check {
+  margin: 0;
+}
+.platform-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 0.3fr);
+  gap: 10px;
 }
 .listing-import {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px;
-  background: var(--card);
-  font-size: 14px;
+  gap: 8px;
+  font-size: 13px;
 }
 .import-choice .check {
   justify-content: flex-start;
@@ -509,7 +543,7 @@ footer .primary {
   }
   main > header .actions {
     gap: 4px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
   button,
   .button {
@@ -572,10 +606,12 @@ footer .primary {
 }
 .editor-scroll > fieldset {
   border: 0;
-  padding: 20px 24px;
+  padding: 14px 20px;
+  gap: 12px;
   overflow: visible;
 }
 .editor-form > header h2 {
+  font-size: 20px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -586,14 +622,55 @@ footer .primary {
   flex-wrap: nowrap;
 }
 .editor-form textarea {
-  min-height: 110px;
+  min-height: 92px;
   resize: vertical;
 }
-.platform-listing {
-  padding-inline: 8px;
+.editor-form {
+  font-size: 13px;
 }
-.listing-buttons {
-  justify-content: flex-start;
+.editor-form > header,
+.editor-form > footer {
+  padding-block: 10px;
+}
+.editor-form :is(h3, summary, label, button, .button, .listing-attributes) {
+  font-size: 13px;
+}
+.editor-form .fields {
+  gap: 10px;
+}
+.editor-form :is(details, .sale-section) {
+  padding: 10px;
+}
+.editor-form button,
+.editor-form .button {
+  padding: 7px 10px;
+  min-height: 34px;
+}
+.editor-form :is(input:not([type="checkbox"]), textarea, select) {
+  padding: 7px 9px;
+}
+@media (min-width: 801px) {
+  .editor-form :is(input:not([type="checkbox"]), textarea, select) {
+    font-size: 14px;
+  }
+}
+.theme-picker {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.theme-picker button {
+  border: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.theme-picker button[aria-pressed="true"] {
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--field-border);
 }
 .sale-section {
   border: 1px solid var(--border);
@@ -629,12 +706,6 @@ footer .primary {
 [data-theme="dark"] .renewal-banner h3 {
   color: #ffb86f;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .renewal-label,
-  :root:not([data-theme="light"]) .renewal-banner h3 {
-    color: #ffb86f;
-  }
-}
 .renewal-banner {
   display: flex;
   align-items: center;
@@ -663,12 +734,6 @@ footer .primary {
   border-top: 2px solid var(--border);
   margin-top: 24px;
   padding-top: 10px;
-}
-.notice {
-  padding: 12px 16px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
 }
 .archive-dialog {
   width: min(760px, calc(100% - 32px));
@@ -757,7 +822,10 @@ footer .primary {
   .renewal-fields > button {
     grid-column: 1 / -1;
   }
-  .listing-buttons > button {
-    flex: 1 1 100%;
+  main > header {
+    flex-wrap: wrap;
+  }
+  .platform-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 0.35fr);
   }
 }

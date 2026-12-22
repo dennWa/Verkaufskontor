@@ -98,7 +98,7 @@ export function Editor({
 }: {
   item: Item;
   close: () => void;
-  commit: (a: Item, notice?: string) => Promise<void>;
+  commit: (a: Item) => Promise<void>;
 }) {
   const [a, A] = useState(item),
     [busy, B] = useState(false),
@@ -168,7 +168,6 @@ export function Editor({
         throw Error("Bitte Namen, Preise, Datum und HTTPS-Links prüfen.");
       const article = parsed.data;
       const queued = { ...pending };
-      const failed: string[] = [];
       // Saving a link also captures its preview, even without choosing an import.
       await Promise.all(
         platforms.map(async (platform) => {
@@ -183,7 +182,7 @@ export function Editor({
             listing.preview = captured.preview;
             Object.assign(queued, captured.files);
           } catch {
-            failed.push(platform);
+            // An unavailable preview should not prevent saving the article.
           }
         }),
       );
@@ -199,12 +198,7 @@ export function Editor({
           return copy;
         });
       }
-      await commit(
-        article,
-        failed.length
-          ? `Artikel gespeichert. Die Anzeigenkopie für ${failed.join(", ")} konnte nicht geladen werden. Du kannst es im Artikel erneut versuchen.`
-          : undefined,
-      );
+      await commit(article);
     } catch (e) {
       E((e as Error).message);
     } finally {
@@ -218,6 +212,10 @@ export function Editor({
     A((previous) => {
       const listing = previous.listings[platform];
       const updated = { ...listing, ...value };
+      if (value.url !== undefined) {
+        const hasLink = Boolean(value.url.trim());
+        if (hasLink !== Boolean(listing.url.trim())) updated.active = hasLink;
+      }
       if (platform === "Kleinanzeigen" && !updated.active)
         updated.activeSince = undefined;
       return {
@@ -574,17 +572,42 @@ export function Editor({
                   <section
                     key={platform}
                     className="platform-listing"
+                    data-platform={platform}
                     aria-label={platform}
                   >
-                    <label>
-                      {platform}-Anzeigenlink
-                      <input
-                        type="url"
-                        placeholder="https://"
-                        value={listing.url}
-                        onChange={(event) => edit({ url: event.target.value })}
+                    <div className="platform-heading">
+                      <h3>{platform}</h3>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={listing.active}
+                          aria-label={platform + " aktiv"}
+                          onChange={(event) =>
+                            edit({ active: event.target.checked })
+                          }
+                        />
+                        Aktiv
+                      </label>
+                    </div>
+                    <div className="platform-fields">
+                      <label>
+                        Anzeigenlink
+                        <input
+                          type="url"
+                          aria-label={platform + "-Anzeigenlink"}
+                          placeholder="https://"
+                          value={listing.url}
+                          onChange={(event) =>
+                            edit({ url: event.target.value })
+                          }
+                        />
+                      </label>
+                      <Price
+                        label="Angebot"
+                        value={listing.price}
+                        change={(price) => edit({ price })}
                       />
-                    </label>
+                    </div>
                     <ListingImport
                       key={listing.url.trim()}
                       platform={platform}
@@ -600,23 +623,6 @@ export function Editor({
                       apply={(imported) => applyListing(platform, imported)}
                       setImporting={setImporting}
                     />
-                    <div className="fields">
-                      <Price
-                        label="Angebot"
-                        value={listing.price}
-                        change={(price) => edit({ price })}
-                      />
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={listing.active}
-                          onChange={(event) =>
-                            edit({ active: event.target.checked })
-                          }
-                        />
-                        {platform} aktiv
-                      </label>
-                    </div>
                     {platform === "Kleinanzeigen" &&
                       listing.active &&
                       !sold(a) && (

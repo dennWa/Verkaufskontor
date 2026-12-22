@@ -21,6 +21,13 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
         p.get_by_label(name).first.fill(value)
     def fits():
         assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    design = p.get_by_role('group', name='Design')
+    for mode in ('Dark', 'Light', 'Cozy'):
+        design.get_by_role('button', name=mode).click()
+        assert p.locator('html').get_attribute('data-theme') == mode.lower()
+        fits()
+    p.reload()
+    assert design.get_by_role('button', name='Cozy').get_attribute('aria-pressed') == 'true'
     click('Neuer Artikel')
     assert p.locator('textarea').evaluate('(el) => el.compareDocumentPosition(document.querySelector("input[type=file]")) & Node.DOCUMENT_POSITION_FOLLOWING')
     assert p.locator('input[type=file]').first.evaluate('(el) => el.compareDocumentPosition(document.querySelector("details")) & Node.DOCUMENT_POSITION_FOLLOWING')
@@ -156,7 +163,7 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
     p.locator('form').wait_for(state='detached')
     product = p.locator('.product').filter(has_text='Importierte Kamera')
     product.locator('img').wait_for()
-    assert product.locator('.platform-badge').count() == 0
+    assert product.locator('.platform-badge').all_text_contents() == ['K']
     product.click()
     assert listings.locator('..').evaluate('(details) => details.open')
     assert history.locator('..').evaluate('(details) => details.open')
@@ -192,8 +199,18 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
             })
     p.unroute('**/api/anzeigen-import?*', imported_ad)
     p.route('**/api/anzeigen-import?*', other_ad)
+    vinted_active = p.get_by_label('Vinted aktiv')
     fill('Vinted-Anzeigenlink', vinted_url)
+    assert vinted_active.is_checked()
+    vinted_active.uncheck()
+    assert not vinted_active.is_checked()
+    vinted_active.check()
+    fill('Vinted-Anzeigenlink', '')
+    assert not vinted_active.is_checked()
+    fill('Vinted-Anzeigenlink', vinted_url)
+    assert vinted_active.is_checked()
     fill('eBay-Anzeigenlink', ebay_url)
+    assert p.get_by_label('eBay aktiv').is_checked()
     vinted = p.get_by_role('region', name='Vinted', exact=True)
     vinted.get_by_role('button', name='Vorschau laden', exact=True).click()
     vinted.get_by_text('Vinted Kamera', exact=True).wait_for()
@@ -318,4 +335,12 @@ with sync_playwright() as pw, TemporaryDirectory() as tmp:
         footer = p.locator('form footer').bounding_box()
         assert footer['y'] + footer['height'] <= size['height']
         assert p.locator('form footer').get_by_role('button', name='Speichern').is_visible()
+    blocked_ebay_url = 'https://www.ebay.de/itm/123456789987'
+    fill('eBay-Anzeigenlink', blocked_ebay_url)
+    with p.expect_response(lambda response: '/api/anzeigen-import' in response.url and response.status == 502):
+        click('Speichern')
+    p.locator('.editor-form').wait_for(state='detached')
+    assert not p.get_by_text('Artikel gespeichert.', exact=False).count()
+    product.click()
+    assert p.get_by_label('eBay-Anzeigenlink').input_value() == blocked_ebay_url
     print('OK')

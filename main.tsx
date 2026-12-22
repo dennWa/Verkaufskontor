@@ -12,9 +12,6 @@ import {
   Search,
   ArrowRight,
   Bell,
-  Sun,
-  Moon,
-  Monitor,
   Wallet,
   TrendingUp,
   FileSpreadsheet,
@@ -43,6 +40,8 @@ import {
 import { Editor, datum, euro } from "./Editor";
 import { Photo } from "./Photo";
 import "./style.css";
+
+const themes = ["Light", "Dark", "Cozy"] as const;
 
 const pages = [
   "Übersicht",
@@ -116,13 +115,21 @@ function App() {
     [filter, F] = useState(""),
     [edit, A] = useState<Item>(),
     [error, E] = useState(""),
-    [notice, N] = useState(""),
     [busy, B] = useState(false),
-    [theme, T] = useState(localStorage.theme || "auto"),
+    [theme, T] = useState<(typeof themes)[number]>(() => {
+      const stored = localStorage.theme;
+      if (
+        stored === "dark" ||
+        (stored === "auto" &&
+          matchMedia("(prefers-color-scheme: dark)").matches)
+      )
+        return "Dark";
+      return stored === "cozy" ? "Cozy" : "Light";
+    }),
     [month, M] = useState("");
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.theme = theme;
+    document.documentElement.dataset.theme = theme.toLowerCase();
+    localStorage.theme = theme.toLowerCase();
   }, [theme]);
   async function run(fn: () => Promise<void>) {
     B(true);
@@ -252,27 +259,18 @@ function App() {
             <h1>{pages[page]}</h1>
           </div>
           <div className="actions">
-            <button
-              aria-label="Design wechseln"
-              title={"Design: " + theme}
-              onClick={() =>
-                T(
-                  theme === "auto"
-                    ? "dark"
-                    : theme === "dark"
-                      ? "light"
-                      : "auto",
-                )
-              }
-            >
-              {theme === "auto" ? (
-                <Monitor />
-              ) : theme === "dark" ? (
-                <Moon />
-              ) : (
-                <Sun />
-              )}
-            </button>
+            <div className="theme-picker" role="group" aria-label="Design">
+              {themes.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={theme === option}
+                  onClick={() => T(option)}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
             <button
               className="primary"
               disabled={busy}
@@ -284,11 +282,6 @@ function App() {
           </div>
         </header>
         {error && <p role="alert">{error}</p>}
-        {notice && (
-          <p role="status" className="notice">
-            {notice}
-          </p>
-        )}
         {page === 4 && (
           <div className="actions">
             <label>
@@ -588,11 +581,10 @@ function App() {
           key={edit.id}
           item={edit}
           close={close}
-          commit={async (a, notice) => {
+          commit={async (a) => {
             D(
               await save(book, [a, ...book.items.filter((i) => i.id !== a.id)]),
             );
-            N(notice || "");
             close();
           }}
         />
